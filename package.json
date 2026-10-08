@@ -1,0 +1,37 @@
+{
+  "name": "opera-music",
+  "version": "1.8.3",
+  "private": true,
+  "description": "Opera Music - a local-first web-only music player and library manager.",
+  "license": "GPL-3.0-only",
+  "author": "ヨルヌイ|Yorunuito",
+  "type": "module",
+  "workspaces": [
+    "server",
+    "web",
+    "desktop"
+  ],
+  "engines": {
+    "node": ">=22.13.0"
+  },
+  "scripts": {
+    "setup": "npm install && npm run build",
+    "dev": "concurrently -k -n server,web -c blue,green \"npm run dev:server\" \"npm run dev:web\"",
+    "dev:server": "npm run dev -w server",
+    "dev:web": "npm run dev -w web",
+    "build": "npm run build -w server && npm run build -w web",
+    "start": "npm run start -w server",
+    "db:path": "node -e \"console.log(require('node:path').resolve('data/library.db'))\"",
+    "app": "npm run build && node node_modules/electron/cli.js desktop",
+    "dist": "npm run build && npm run stage:deps && npm run stage:engine && npm run dist -w desktop",
+    "stage:deps": "node scripts/stage-server-deps.cjs",
+    "stage:engine": "node scripts/stage-engine-runtime.cjs",
+    "test": "npm run build && node scripts/selfcheck.cjs",
+    "test:hunt": "npm run build && node scripts/test_bug_hunt.cjs",
+    "test:sweep": "node scripts/test_fixes_sweep.cjs"
+  },
+  "devDependencies": {
+    "concurrently": "^9.1.0",
+    "ffmpeg-static": "^5.3.0"
+  }
+}

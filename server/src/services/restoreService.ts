@@ -1,0 +1,1288 @@
+import type { Request, Response } from "express";
+import fs from "node:fs";
+import path from "node:path";
+import { Transform } from "node:stream";
+import { fileURLToPath } from "node:url";
+import { ZipArchive } from "archiver";
+import yauzl from "yauzl";
+import { DATA, DOWNLOADS_DIR, isAudioFile } from "../config.js";
+import { closeDatabase, getDb, openDatabase } from "../db.js";
+import { canonicalPath, getScanStatus } from "./scannerService.js";
+import { getSettings, updateSettings } from "./settingsService.js";
+
+// ESM has no __dirname (same pattern as config.ts).
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+
+/**
+ * Full backup / restore of everything the app owns, as ONE zip:
+ *
+ *   manifest.json    what it is, the exporting data dir, and the list of
+ *                    internal/external source folders
+ *   library.db       a VACUUM INTO snapshot — consistent even mid-scan
+ *   covers/          every cover art file
+ *   downloads/       every song the app downloaded
+ *   external/<name>/ audio from every scanned folder OUTSIDE the data dir
+ *                    (e.g. Desktop\NetMeli\Mo), carried under its folder name
+ *
+ * Restore is built for the "new machine, empty app" case: everything is
+ * extracted under THIS install's data dir, external songs land in
+ * `<dataDir>/<folderName>/`, and every absolute path (songs, source folders,
+ * scan dir) is rewritten from the exporting machine to this one. The incoming
+ * database is extracted first and the current one is copied to
+ * `library.db.before-restore`; if the imported db is unreadable the previous
+ * library is put straight back before the error is reported.
+ *
+ * Layout format 2 (with `external`); format 1 zips (no external section)
+ * restore exactly as before.
+ */
+
+/** Client-facing failure with an HTTP status. */
+export class RestoreError extends Error {
+  constructor(
+    message: string,
+    readonly status = 400,
+  ) {
+    super(message);
+    this.name = "RestoreError";
+  }
+}
+
+export interface RestoreSummary {
+  songs: number;
+  folders: number;
+  covers: number;
+  downloads: number;
+  /** Absolute paths rewritten from the exporting machine to this one. */
+  remapped: number;
+  /** External source folders relocated under the data dir on restore. */
+  external: number;
+  /** Set when the database restored but some payload files could not be written. */
+  note?: string;
+}
+
+/** One scanned folder that lived OUTSIDE the data dir on the exporting machine. */
+interface ExternalSource {
+  /** Absolute path on the exporting machine. */
+  from: string;
+  /** Folder name it gets under this install's data dir. */
+  as: string;
+}
+
+interface BackupManifest {
+  app: string;
+  format?: number;
+  dataDir?: string;
+  /** Data-relative source folders (["downloads", …]). */
+  internal?: string[];
+  external?: ExternalSource[];
+  /** Present on folder-scoped exports (informational — restore ignores it). */
+  scope?: number[];
+}
+
+/** Sanity bound — the disk is the real limit; this just keeps a runaway
+ *  upload from filling it unbounded. */
+const MAX_RESTORE_BYTES = 64 * 1024 * 1024 * 1024;
+const MANIFEST = "manifest.json";
+const EXTERNAL = "external";
+/** Never used as a restored folder name (they belong to the app itself). */
+const RESERVED_NAMES = new Set(["downloads", "covers", "backups", "engine-venv", "unstream-jobs"]);
+
+/**
+ * Per-source ceiling on how much audio a backup will walk. Depth alone did
+ * not bound this: a mis-picked root (or a source folder on a huge drive) could
+ * turn "export" into an unbounded scan of an entire disk. 50k files is far
+ * past any real folder and keeps the export responsive; anything beyond it is
+ * logged so the shortfall is never silent.
+ */
+const MAX_BACKUP_FILES = 50_000;
+
+function today(): string {
+  const d = new Date();
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+}
+
+/** Best-effort release string for the manifest (informational only). */
+function appVersion(): string {
+  const candidates = [
+    path.resolve(__dirname, "..", "..", "package.json"), // repo: server/package.json
+    path.resolve(__dirname, "..", "..", "app", "package.json"), // packaged: resources/app
+  ];
+  for (const p of candidates) {
+    try {
+      return String(JSON.parse(fs.readFileSync(p, "utf8")).version ?? "-");
+    } catch {
+      /* try next */
+    }
+  }
+  return "-";
+}
+
+/** One folder name safe to use as a path segment under the data dir. */
+function sanitizeName(name: string): string {
+  const clean = name
+    .replace(/[\\/:*?"<>|]/g, "_")
+    .replace(/^\.+/, "")
+    .trim()
+    .replace(/[. ]+$/, "");
+  return clean === "" || clean === "." || clean === ".." ? "music" : clean;
+}
+
+/**
+ * Windows-safe containment check (paths compare case-insensitively).
+ *
+ * The match must end on a path boundary: without it, `C:\data` "contained"
+ * `C:\data-old`, so a sibling folder whose name merely EXTENDS the data dir
+ * was mis-classified as internal (its `rel` then started with `..`, the
+ * manifest filter dropped it, and its audio never reached the zip at all).
+ * Exact equality still counts as inside — a source folder pointing at the
+ * data dir itself is internal with an empty relative path.
+ */
+function isInside(p: string, dir: string): boolean {
+  const abs = path.resolve(p);
+  const base = path.resolve(dir);
+  if (abs === base) return true;
+  const a = abs.toLowerCase();
+  const b = base.toLowerCase();
+  return a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+}
+
+/** Every audio file under `dir`, recursively (symlinks and dot-dirs skipped —
+ *  same policy as the scanner). */
+function walkAudio(dir: string, out: string[], depth = 0): void {
+  if (depth > 16) return;
+  let entries: fs.Dirent[];
+  try {
+    entries = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return; // unreadable subfolder — skip
+  }
+  for (const entry of entries) {
+    if (out.length >= MAX_BACKUP_FILES) {
+      console.warn(
+        `[backup] ${dir} exceeded ${MAX_BACKUP_FILES} files — the rest of this folder was not archived`,
+      );
+      return;
+    }
+    const full = path.join(dir, entry.name);
+    // Follow symlinks like the scanner does (withFileTypes alone reports a
+    // link as neither file nor dir): symlinked music is common, and skipping
+    // it silently produced backups that omitted songs the library DOES list.
+    // The pushed path stays lexical (under `dir`), so zip names never escape
+    // their prefix; depth caps any loop.
+    let isDir = entry.isDirectory();
+    let isFile = entry.isFile();
+    if (entry.isSymbolicLink()) {
+      try {
+        const st = fs.statSync(full);
+        isDir = st.isDirectory();
+        isFile = st.isFile();
+      } catch {
+        continue; // broken link
+      }
+    }
+    if (isDir) {
+      if (!entry.name.startsWith(".")) walkAudio(full, out, depth + 1);
+    } else if (isFile && isAudioFile(entry.name)) {
+      out.push(full);
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Export — progress (single live export; the Settings page polls this)
+
+/**
+ * Live state of the current (or last) backup, served by
+ * `GET /api/settings/export/status`. The UI turns it into a progress bar with
+ * elapsed time and an ETA, and toasts the moment the stream finishes.
+ */
+export interface BackupProgress {
+  active: boolean;
+  phase: "preparing" | "streaming";
+  /** Bytes pushed into the response so far (zip bytes, overhead included). */
+  bytes: number;
+  /** Estimated total payload — known before the first byte is sent. */
+  total: number;
+  startedAt: number;
+  /** Set on completion or abort; null while the export runs. */
+  finishedAt: number | null;
+  cancelled: boolean;
+  error: string | null;
+  /** True when the export was limited to the folders named in `folders`. */
+  scoped: boolean;
+  folders: number;
+}
+
+function freshProgress(scoped: boolean, folders: number): BackupProgress {
+  return {
+    active: true,
+    phase: "preparing",
+    bytes: 0,
+    total: 0,
+    startedAt: Date.now(),
+    finishedAt: null,
+    cancelled: false,
+    error: null,
+    scoped,
+    folders,
+  };
+}
+
+let backupProgress: BackupProgress = { ...freshProgress(false, 0), active: false };
+
+/**
+ * Single-flight for restore, mirroring the export's 409 guard. The swap
+ * block deletes and recreates `library.db.before-restore` (the copy of the
+ * user's ORIGINAL library) — a second concurrent restore would destroy that
+ * restore point and interleave two swaps inside closeDatabase/openDatabase.
+ */
+let restoreActive = false;
+
+/** True while a restore upload/swap is running — routes can refuse work. */
+export function isRestoreActive(): boolean {
+  return restoreActive;
+}
+
+export function getBackupProgress(): BackupProgress {
+  return backupProgress;
+}
+
+// ---------------------------------------------------------------------------
+// Export — path helpers shared by full and scoped backups
+
+/** Lower-cased absolute path — how DB rows and filesystem walks are compared. */
+const fsKey = (p: string): string => path.resolve(p).toLowerCase();
+
+/** Extension-less form of an fsKey, so a sidecar (`song.lrc`, `song.jpg`)
+ *  travels with the kept audio (`song.mp3`) in a scoped export. */
+const stemKey = (p: string): string => p.slice(0, p.length - path.extname(p).length);
+
+function stemSet(files: Set<string>): Set<string> {
+  const out = new Set<string>();
+  for (const f of files) out.add(stemKey(f));
+  return out;
+}
+
+interface ZipEntry {
+  abs: string;
+  zip: string;
+}
+
+/** One flat-or-recursive file list, used for every payload directory so the
+ *  total (and therefore the ETA) is known before streaming starts. */
+function collectFiles(
+  dir: string,
+  zipPrefix: string,
+  out: ZipEntry[],
+  scope: { files: Set<string>; stems: Set<string> } | null,
+  depth = 0,
+): void {
+  if (depth > 16) return;
+  let list: fs.Dirent[];
+  try {
+    list = fs.readdirSync(dir, { withFileTypes: true });
+  } catch {
+    return;
+  }
+  for (const e of list) {
+    const abs = path.join(dir, e.name);
+    if (e.isDirectory()) {
+      collectFiles(abs, `${zipPrefix}/${e.name}`, out, scope, depth + 1);
+    } else if (e.isFile()) {
+      if (scope) {
+        const key = fsKey(abs);
+        if (!scope.files.has(key) && !scope.stems.has(stemKey(key))) continue;
+      }
+      out.push({ abs, zip: `${zipPrefix}/${e.name}` });
+    }
+  }
+}
+
+function filesSize(entries: ZipEntry[]): number {
+  let total = 0;
+  for (const e of entries) {
+    try {
+      total += fs.statSync(e.abs).size;
+    } catch {
+      /* vanished between listing and stat — the append will skip it too */
+    }
+  }
+  return total;
+}
+
+/**
+ * Trim a VACUUM'd snapshot down to the chosen folders BEFORE it is zipped:
+ * their songs (and every subfolder beneath them) survive, plus the ancestor
+ * chain so breadcrumbs still resolve after a restore — everything else is
+ * deleted from the throwaway copy (the live library is never touched).
+ *
+ * Returns what the export still needs: the file paths and cover files that
+ * belong to whatever survived, ready for filtering the payload lists.
+ */
+async function applyScope(
+  snapshotPath: string,
+  folderIds: number[],
+): Promise<{
+  files: Set<string>;
+  stems: Set<string>;
+  covers: Set<string>;
+  songs: number;
+  folders: number;
+}> {
+  type Snap = {
+    prepare(sql: string): {
+      all(...p: unknown[]): unknown[];
+      get(...p: unknown[]): unknown;
+      run(...p: unknown[]): { changes: number | bigint };
+    };
+    close(): void;
+  };
+  type Ctor = new (p: string) => Snap;
+  let CtorRef: Ctor | undefined;
+  try {
+    const mod = (await import("node:sqlite")) as { DatabaseSync?: Ctor };
+    CtorRef = mod.DatabaseSync;
+  } catch {
+    CtorRef = undefined;
+  }
+  if (!CtorRef) {
+    throw Object.assign(
+      new Error("Folder-scoped backup needs node:sqlite, which this runtime does not have."),
+      { status: 400 },
+    );
+  }
+  const snap = new CtorRef(snapshotPath);
+  try {
+    const rows = snap.prepare("SELECT id, parent_id FROM app_folders").all() as Array<{
+      id: number;
+      parent_id: number | null;
+    }>;
+    const parents = new Map<number, number | null>(rows.map((r) => [r.id, r.parent_id]));
+    const known = folderIds.filter((id) => parents.has(id));
+    if (known.length === 0) {
+      throw Object.assign(new Error("None of those folders exist in this library."), {
+        status: 400,
+      });
+    }
+    // The chosen folders AND everything under them — songs may live anywhere
+    // inside that subtree …
+    const tree = new Set<number>();
+    const walkDown = (id: number, depth = 0): void => {
+      if (depth > 64 || tree.has(id)) return;
+      tree.add(id);
+      for (const r of rows) if (r.parent_id === id) walkDown(r.id, depth + 1);
+    };
+    known.forEach((id) => walkDown(id));
+    // … plus every ancestor, so a restored folder still has its breadcrumb.
+    const keep = new Set<number>(tree);
+    for (const id of tree) {
+      let cur = parents.get(id) ?? null;
+      for (let i = 0; cur != null && i < 64; i++) {
+        keep.add(cur);
+        cur = parents.get(cur) ?? null;
+      }
+    }
+
+    const treeList = [...tree];
+    const keepList = [...keep];
+    // Songs are only allowed inside the chosen subtrees: an ancestor is kept
+    // for its NAME, not for the songs of its other children.
+    snap
+      .prepare(
+        `DELETE FROM songs WHERE app_folder_id IS NULL OR app_folder_id NOT IN (${treeList
+          .map(() => "?")
+          .join(",")})`,
+      )
+      .run(...treeList);
+    // Safe under FK ON DELETE CASCADE: any folder whose descendants were kept
+    // is itself in `keep`, so a kept child can never lose its parent here.
+    snap
+      .prepare(
+        `DELETE FROM app_folders WHERE id NOT IN (${keepList.map(() => "?").join(",")})`,
+      )
+      .run(...keepList);
+
+    const fileRows = snap.prepare("SELECT file_path FROM songs").all() as Array<{
+      file_path: string;
+    }>;
+    const files = new Set(fileRows.map((r) => fsKey(r.file_path)));
+    const covers = new Set<string>();
+    for (const sql of [
+      "SELECT cover_path FROM songs WHERE cover_path IS NOT NULL",
+      "SELECT cover_path FROM app_folders WHERE cover_path IS NOT NULL",
+    ]) {
+      for (const r of snap.prepare(sql).all() as Array<{ cover_path: string }>) {
+        covers.add(path.basename(r.cover_path));
+      }
+    }
+    const songs = (snap.prepare("SELECT COUNT(*) AS n FROM songs").get() as { n: number }).n;
+    const folders = (snap.prepare("SELECT COUNT(*) AS n FROM app_folders").get() as { n: number })
+      .n;
+    return { files, stems: stemSet(files), covers, songs, folders };
+  } finally {
+    try {
+      snap.close();
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Export
+
+/** Scope for one export. Omit `appFolderIds` to back up everything. */
+export interface BackupOptions {
+  appFolderIds?: number[];
+}
+
+/**
+ * Stream a complete backup zip to the response. Nothing is buffered: the db
+ * snapshot is vacuumed to a temp file (consistent, defragmented) and every
+ * entry streams from disk, so a multi-GB library never touches JS memory.
+ *
+ * With `opts.appFolderIds` the SNAPSHOT is trimmed to those folders first, so
+ * only their songs' audio, covers and structure reach the zip. Every run
+ * reports into `backupProgress` (percent / elapsed / ETA for the UI) and is
+ * single-flight — a second request gets a 409 while one is streaming.
+ */
+export async function streamBackup(res: Response, opts: BackupOptions = {}): Promise<void> {
+  const folderIds = opts.appFolderIds?.length ? [...new Set(opts.appFolderIds)] : undefined;
+  if (backupProgress.active) {
+    // Single-flight: a second click while one is streaming must not fork the
+    // temp snapshots or interleave two zips into the status the UI is polling.
+    throw Object.assign(new Error("A backup is already being created."), { status: 409 });
+  }
+  backupProgress = freshProgress(!!folderIds, folderIds?.length ?? 0);
+
+  const vacuumPath = path.join(DATA.dir, `.export-${Date.now()}.db`);
+  const cleanup = () => {
+    try {
+      // A scoped snapshot may have journal files beside it if close was abrupt.
+      for (const suffix of ["", "-wal", "-shm"]) {
+        fs.rmSync(`${vacuumPath}${suffix}`, { force: true });
+      }
+    } catch {
+      /* best-effort */
+    }
+  };
+  /** First terminal event wins: finish (full), close-abort, or error. */
+  const settle = (patch: Partial<BackupProgress>): void => {
+    if (backupProgress.finishedAt) return;
+    backupProgress = { ...backupProgress, ...patch, active: false, finishedAt: Date.now() };
+  };
+
+  // Terminal events attached BEFORE the (potentially minutes-long) prepare
+  // phase: `close` fires exactly once, and it used to be registered only
+  // after VACUUM/collect — a client that went away during prepare settled
+  // nothing, leaving `active: true` forever so every later export 409'd
+  // until the server restarted.
+  let clientGone = false;
+  let archiveRef: { abort: () => void } | null = null;
+  res.on("finish", () => {
+    settle({});
+    cleanup();
+  });
+  res.on("close", () => {
+    clientGone = true;
+    settle({ cancelled: !res.writableFinished });
+    // Abort a mid-flight archiver too: otherwise it stalls against the dead
+    // socket, `await archive.finalize()` never settles, and the vacuum copy's
+    // disk space stays pinned until the process exits.
+    try {
+      archiveRef?.abort();
+    } catch {
+      /* already finished */
+    }
+    cleanup();
+  });
+
+  try {
+    const db = getDb();
+    // One consistent snapshot even while a scan or download is writing.
+    db.exec(`VACUUM INTO '${vacuumPath.replace(/'/g, "''")}'`);
+
+    // Folder scope: trim the SNAPSHOT (never the live library) to the chosen
+    // folders, and collect the file/cover sets the payload filters need.
+    const scope = folderIds ? await applyScope(vacuumPath, folderIds) : null;
+
+    // Classify every registered source folder: inside the data dir (carried
+    // with its relative prefix) or outside (carried under a unique folder name
+    // and relocated under the data dir on restore).
+    const sources = db.prepare("SELECT path FROM music_folders").all() as Array<{ path: string }>;
+    const sourcePaths = sources.map((s) => path.resolve(s.path));
+    const usedNames = new Set<string>([...RESERVED_NAMES]);
+    const internal: string[] = [];
+    const externalRaw: string[] = [];
+    for (const abs of sourcePaths) {
+      if (isInside(abs, DATA.dir)) {
+        const rel = path.relative(DATA.dir, abs).split(path.sep).join("/");
+        if (rel && rel !== "downloads" && !internal.includes(rel)) internal.push(rel);
+      } else {
+        externalRaw.push(abs);
+      }
+    }
+    // An external folder whose sanitized name equals an internal source's TOP
+    // segment would remap BOTH to <dataDir>/<name> on restore and blow up the
+    // UNIQUE index mid-remap (half-remapped library, generic 500). Seed the
+    // used-name set with the internal segments before naming externals.
+    for (const rel of internal) usedNames.add(rel.split("/")[0].toLowerCase());
+
+    // Walk external sources from their CANONICAL root: song rows store
+    // realpath-synced paths, so a symlinked source folder (`from` = the link
+    // path) never prefix-matched its own rows and those songs were never
+    // remapped on restore. Name the folder after the path the USER registered.
+    const canonSources = sourcePaths.map((p) => canonicalPath(p));
+    const external: ExternalSource[] = [];
+    const externalFiles: Array<{ from: string; as: string; files: string[] }> = [];
+    for (const raw of externalRaw) {
+      const root = canonicalPath(raw);
+      const base = sanitizeName(path.basename(raw));
+      let as = base;
+      let n = 2;
+      while (usedNames.has(as.toLowerCase())) as = `${base} (${n++})`;
+      usedNames.add(as.toLowerCase());
+      const files: string[] = [];
+      walkAudio(root, files);
+      // Sources can nest (a loose-file import registers its parent): the
+      // narrower source archives its own files, so the wider walk must not
+      // duplicate them into the zip under two prefixes.
+      const ownedElsewhere = files.filter((f) =>
+        canonSources.some((other) => other !== root && isInside(f, other)),
+      );
+      const own = ownedElsewhere.length ? files.filter((f) => !ownedElsewhere.includes(f)) : files;
+      // Scoped: only the songs that survived the snapshot trim follow outside.
+      const kept = scope ? own.filter((f) => scope.files.has(fsKey(f))) : own;
+      external.push({ from: root, as });
+      externalFiles.push({ from: root, as, files: kept });
+    }
+
+    // Honest reporting: rows whose audio lives under no walked source (a
+    // forgotten source folder, a symlink pointing elsewhere) are NOT in this
+    // zip — the other machine would show them as dead songs with no hint.
+    try {
+      const roots = [
+        DATA.dir,
+        DOWNLOADS_DIR,
+        ...canonSources,
+        ...internal.map((r) => path.join(DATA.dir, r)),
+      ];
+      const rows = db.prepare("SELECT file_path FROM songs").all() as Array<{ file_path: string }>;
+      let orphans = 0;
+      for (const r of rows) {
+        if (fs.existsSync(r.file_path) && !roots.some((root) => isInside(r.file_path, root))) {
+          orphans += 1;
+        }
+      }
+      if (orphans > 0) {
+        console.warn(
+          `[backup] ${orphans} song file(s) live outside every scanned folder — they were NOT archived`,
+        );
+      }
+    } catch {
+      /* stats are best-effort — never fail a backup over a warning */
+    }
+
+    const manifest: BackupManifest = {
+      app: "opera-music",
+      format: 2,
+      dataDir: DATA.dir,
+      internal,
+      external,
+      ...(folderIds ? { scope: folderIds } : {}),
+    };
+
+    // Materialize every payload entry once. This is what makes the TOTAL known
+    // before the first byte moves (the ETA is computed from it) and lets a
+    // scoped export filter each directory with the same single code path.
+    const entries: ZipEntry[] = [];
+    if (fs.existsSync(DATA.coversDir)) {
+      if (scope) {
+        // Flat directory of `<id>.<ext>` files: filter by the covers the kept
+        // songs/folders actually reference (collectFiles only knows about
+        // AUDIO paths, so it would drop every cover in a scoped export).
+        for (const name of fs.readdirSync(DATA.coversDir)) {
+          if (scope.covers.has(name)) {
+            entries.push({ abs: path.join(DATA.coversDir, name), zip: `covers/${name}` });
+          }
+        }
+      } else {
+        collectFiles(DATA.coversDir, "covers", entries, null);
+      }
+    }
+    // downloads is carried even when its source-folder row was forgotten —
+    // songs still point into it.
+    if (fs.existsSync(DOWNLOADS_DIR)) collectFiles(DOWNLOADS_DIR, "downloads", entries, scope);
+    for (const rel of internal) {
+      const abs = path.join(DATA.dir, rel);
+      if (fs.existsSync(abs)) collectFiles(abs, rel, entries, scope);
+    }
+    for (const ext of externalFiles) {
+      for (const file of ext.files) {
+        const relInside = path.relative(ext.from, file).split(path.sep).join("/");
+        entries.push({ abs: file, zip: `${EXTERNAL}/${ext.as}/${relInside}` });
+      }
+    }
+
+    const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2));
+    let vacuumSize = 0;
+    try {
+      vacuumSize = fs.statSync(vacuumPath).size;
+    } catch {
+      /* nothing sensible to report */
+    }
+    backupProgress.total = manifestBuf.length + vacuumSize + filesSize(entries);
+
+    // The client vanished during prepare — the close handler above already
+    // settled the progress; don't write headers or build a zip nobody will read.
+    if (clientGone || res.destroyed) {
+      cleanup();
+      return;
+    }
+
+    res.setHeader("Content-Type", "application/zip");
+    res.setHeader(
+      "Content-Disposition",
+      `attachment; filename="opera-music-backup-${today()}${folderIds ? "-folders" : ""}.zip"`,
+    );
+
+    // archiver v8: named class (the old `archiver("zip", …)` factory is gone).
+    const archive = new ZipArchive({ zlib: { level: 6 } });
+    archiveRef = archive;
+    archive.on("error", (err: Error) => {
+      console.error("[backup] archive failed:", err);
+      settle({ error: err.message });
+      cleanup();
+      if (!res.writableEnded) res.destroy();
+    });
+    // Count what actually reaches the socket — percent and ETA come from this.
+    const counter = new Transform({
+      transform(chunk, _enc, cb) {
+        backupProgress.bytes += chunk.length;
+        cb(null, chunk);
+      },
+    });
+    archive.pipe(counter).pipe(res);
+    backupProgress.phase = "streaming";
+
+    archive.append(manifestBuf, { name: MANIFEST });
+    archive.file(vacuumPath, { name: "library.db" });
+    for (const e of entries) archive.file(e.abs, { name: e.zip });
+    await archive.finalize();
+  } catch (err) {
+    cleanup();
+    if (clientGone) {
+      // Abort from the close handler — the response is already gone, there is
+      // nobody to answer, and rethrowing would make handle() write to a dead
+      // socket. The progress was settled as `cancelled` above.
+      return;
+    }
+    settle({ error: err instanceof Error ? err.message : String(err) });
+    throw err; // handle() turns pre-stream failures into a JSON 4xx/5xx
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Restore
+
+function openZip(zipPath: string): Promise<yauzl.ZipFile> {
+  return new Promise((resolve, reject) => {
+    yauzl.open(zipPath, { lazyEntries: true }, (err, zipfile) => {
+      if (err) reject(new RestoreError("The uploaded file is not a valid Opera Music backup zip."));
+      else resolve(zipfile);
+    });
+  });
+}
+
+/** Pass 1 — read ONLY the manifest, before writing anything to disk. */
+async function readManifest(zipPath: string): Promise<BackupManifest> {
+  const zipfile = await openZip(zipPath);
+  try {
+    return await new Promise<BackupManifest>((resolve, reject) => {
+      zipfile.on("entry", (entry) => {
+        if (entry.fileName !== MANIFEST) {
+          zipfile.readEntry();
+          return;
+        }
+        if (entry.uncompressedSize > 1_000_000) {
+          reject(new RestoreError("The backup manifest is unreadably large."));
+          return;
+        }
+        zipfile.openReadStream(entry, (err, stream) => {
+          if (err) {
+            reject(new RestoreError("The backup archive is damaged."));
+            return;
+          }
+          const chunks: Buffer[] = [];
+          stream.on("data", (c: Buffer) => chunks.push(c));
+          stream.on("end", () => {
+            try {
+              const parsed = JSON.parse(Buffer.concat(chunks).toString("utf8")) as BackupManifest;
+              if (parsed.app !== "opera-music") {
+                reject(new RestoreError("This zip is not an Opera Music backup."));
+                return;
+              }
+              // Validate loosely: old (format 1) zips simply have no
+              // external/internal sections; malformed entries are dropped
+              // rather than trusted.
+              resolve({
+                app: parsed.app,
+                format: parsed.format,
+                dataDir: typeof parsed.dataDir === "string" ? parsed.dataDir : undefined,
+                internal: Array.isArray(parsed.internal)
+                  ? parsed.internal.filter(
+                      (v): v is string =>
+                        typeof v === "string" &&
+                        v.length > 0 &&
+                        !v.startsWith(".") &&
+                        !v.split("/").includes(".."),
+                    )
+                  : [],
+                external: Array.isArray(parsed.external)
+                  ? parsed.external.filter(
+                      (e): e is ExternalSource =>
+                        !!e && typeof e.from === "string" && typeof e.as === "string",
+                    )
+                  : [],
+              });
+            } catch {
+              reject(new RestoreError("The backup manifest is unreadable."));
+            }
+          });
+          stream.on("error", () => reject(new RestoreError("The backup archive is damaged.")));
+        });
+      });
+      zipfile.on("end", () =>
+        reject(new RestoreError("This zip is not an Opera Music backup (manifest.json missing).")),
+      );
+      zipfile.on("error", () => reject(new RestoreError("The backup archive is damaged.")));
+      zipfile.readEntry();
+    });
+  } finally {
+    try {
+      zipfile.close();
+    } catch {
+      /* already closed */
+    }
+  }
+}
+
+/**
+ * Where an entry belongs, or null to ignore it. The single source of truth
+ * shared by every extraction pass, so validation and writing can never drift.
+ *
+ * Throws RestoreError on a zip-slip path (an entry that would resolve outside
+ * the data dir) — callers get that check for free on EVERY entry they scan,
+ * which is what lets the pre-swap pass reject a hostile zip before a single
+ * live file is touched.
+ */
+function entryDestination(rel: string, manifest: BackupManifest, incomingDb: string): string | null {
+  let dest: string | null = null;
+  if (rel === "library.db") {
+    dest = incomingDb;
+  } else if (rel.startsWith(`${EXTERNAL}/`)) {
+    // external/<FolderName>/<file> → <dataDir>/<FolderName>/<file>
+    const rest = rel.slice(EXTERNAL.length + 1);
+    const slash = rest.indexOf("/");
+    if (slash > 0) {
+      const targetName = sanitizeName(rest.slice(0, slash));
+      dest = path.resolve(DATA.dir, targetName, rest.slice(slash + 1));
+    }
+  } else {
+    // manifest.json was consumed in pass 1 — never re-extract it.
+    // Top-level buckets match on their FIRST segment; manifest.internal values
+    // are FULL relative paths (e.g. "music/rock"), so they must match as a
+    // prefix with a path boundary — comparing them to the first segment made
+    // every multi-segment internal source silently extract nowhere.
+    const top = rel.split("/")[0];
+    if (top === "covers" || top === "downloads") {
+      dest = path.resolve(DATA.dir, rel);
+    } else if ((manifest.internal ?? []).some((i) => rel === i || rel.startsWith(i + "/"))) {
+      dest = path.resolve(DATA.dir, rel);
+    }
+  }
+  // zip-slip: covers/../.. can leave the data dir after resolve().
+  if (dest && !dest.startsWith(DATA.dir + path.sep)) {
+    throw new RestoreError("The backup contains unsafe file paths.");
+  }
+  return dest;
+}
+
+/**
+ * Pass 2a — the database only, plus a full name-validation sweep of every
+ * entry in the zip. Nothing live is written here: the only bytes this touches
+ * are the temp `incomingDb` file, so a damaged or hostile archive is caught
+ * while the current library is still fully intact.
+ */
+async function extractDatabase(zipPath: string, manifest: BackupManifest): Promise<string> {
+  const zipfile = await openZip(zipPath);
+  const incomingDb = path.join(DATA.dir, `.restore-incoming-${Date.now()}.db`);
+  try {
+    await new Promise<void>((resolve, reject) => {
+      let settled = false;
+      let dbSeen = false;
+      let dbWritten = false;
+      const fail = (err: Error) => {
+        if (!settled) {
+          settled = true;
+          reject(err);
+        }
+      };
+      const pass = () => {
+        if (!settled) {
+          settled = true;
+          resolve();
+        }
+      };
+      zipfile.on("entry", (entry) => {
+        const rel = entry.fileName.replace(/\\/g, "/");
+        if (rel.endsWith("/")) {
+          zipfile.readEntry();
+          return;
+        }
+        let dest: string | null;
+        try {
+          dest = entryDestination(rel, manifest, incomingDb);
+        } catch (err) {
+          fail(err as Error);
+          return;
+        }
+        if (dest !== incomingDb) {
+          // A non-db entry: its NAME is validated above; its bytes are
+          // written by extractFiles() AFTER the database swap succeeds.
+          // The sweep must KEEP GOING after the db entry — the old code
+          // resolved on the db's close, so payload names (including a
+          // zip-slip) were first validated only AFTER the swap committed.
+          zipfile.readEntry();
+          return;
+        }
+        dbSeen = true;
+        zipfile.openReadStream(entry, (err, stream) => {
+          if (err) return fail(new RestoreError("The backup archive is damaged."));
+          const out = fs.createWriteStream(incomingDb);
+          // yauzl entry streams emit their own errors (zlib inflate failures);
+          // pipe() does NOT forward source errors, and an unhandled 'error' on
+          // an EventEmitter becomes an uncaughtException that kills the server.
+          stream.on("error", () => {
+            out.destroy(); // release the fd or the temp .db can never be removed
+            fail(new RestoreError("The backup archive is damaged."));
+          });
+          stream.pipe(out);
+          out.on("close", () => {
+            dbWritten = true;
+            zipfile.readEntry(); // continue the name sweep past the db
+          });
+          out.on("error", (e: NodeJS.ErrnoException) =>
+            fail(new RestoreError(`Could not write the database: ${e.message}`)),
+          );
+        });
+      });
+      zipfile.on("end", () => {
+        if (dbSeen && dbWritten) pass();
+        else fail(new RestoreError("This zip contains no library database."));
+      });
+      zipfile.on("error", () => fail(new RestoreError("The backup archive is damaged.")));
+      zipfile.readEntry();
+    });
+  } finally {
+    try {
+      zipfile.close();
+    } catch {
+      /* already closed */
+    }
+  }
+  return incomingDb;
+}
+
+/**
+ * Open the incoming database read-only and read one row — BEFORE the swap.
+ *
+ * A zip that carries a corrupt/foreign database is refused here, while the
+ * current library is untouched, instead of relying on the rollback path.
+ * `node:sqlite` is a hard runtime requirement (see db.ts), so a probe that
+ * cannot even open the module refuses too — never silently skips.
+ */
+async function probeDatabase(dbPath: string): Promise<void> {
+  const refuse = () => {
+    throw new RestoreError(
+      "The backup's database could not be opened — your previous library was left untouched.",
+      400,
+    );
+  };
+  let mod: { DatabaseSync?: new (p: string, opts?: object) => { prepare(sql: string): { get(): unknown }; close(): void } };
+  let probe: InstanceType<NonNullable<typeof mod.DatabaseSync>> | null = null;
+  try {
+    mod = (await import("node:sqlite")) as typeof mod;
+    if (typeof mod.DatabaseSync !== "function") throw new Error("node:sqlite unavailable");
+    try {
+      probe = new mod.DatabaseSync(dbPath, { readOnly: true });
+    } catch {
+      probe = new mod.DatabaseSync(dbPath); // older signature: open read-write
+    }
+    try {
+      probe.prepare("SELECT COUNT(*) AS n FROM songs").get();
+    } finally {
+      probe.close();
+      probe = null;
+    }
+  } catch {
+    // The inner finally already closed a probe that got far enough to open;
+    // a constructor failure leaves `probe` null. Either way: refuse.
+    refuse();
+  }
+}
+
+/**
+ * Pass 2b — the actual payload (covers, downloads, internal and external
+ * audio), written ONLY after the database swap has committed. A failure here
+ * can no longer leave new files beside a rolled-back database; individual
+ * write errors are collected instead of aborting, and surface in the summary
+ * as `note` so the client can tell the user exactly what did not land.
+ */
+async function extractFiles(
+  zipPath: string,
+  manifest: BackupManifest,
+): Promise<{ covers: number; downloads: number; failed: string[] }> {
+  const zipfile = await openZip(zipPath);
+  const dummyDb = path.join(DATA.dir, `.restore-incoming-${Date.now()}.db`);
+  let covers = 0;
+  let downloads = 0;
+  const failed: string[] = [];
+  try {
+    await new Promise<void>((resolve, reject) => {
+      zipfile.on("entry", (entry) => {
+        const rel = entry.fileName.replace(/\\/g, "/");
+        if (rel.endsWith("/")) {
+          zipfile.readEntry();
+          return;
+        }
+        let dest: string | null;
+        try {
+          dest = entryDestination(rel, manifest, dummyDb);
+        } catch (err) {
+          reject(err as Error);
+          return;
+        }
+        // The database was already moved into place by the swap; manifest.json
+        // resolves to null (consumed in pass 1).
+        if (dest === null || dest === dummyDb) {
+          zipfile.readEntry();
+          return;
+        }
+        zipfile.openReadStream(entry, (err, stream) => {
+          if (err) {
+            failed.push(rel);
+            zipfile.readEntry();
+            return;
+          }
+          try {
+            fs.mkdirSync(path.dirname(dest), { recursive: true });
+          } catch (e) {
+            failed.push(rel);
+            zipfile.readEntry();
+            return;
+          }
+          const out = fs.createWriteStream(dest);
+          // ONE advance per entry: a failed write fires `error` AND THEN
+          // `close`, and both handlers used to call readEntry() — the yauzl
+          // cursor skipped an entry (silently never extracted) per failure,
+          // while the summary still reported success.
+          let advanced = false;
+          let errored = false;
+          const advance = (ok: boolean) => {
+            if (advanced) return;
+            advanced = true;
+            if (ok) {
+              if (rel.startsWith("covers/")) covers += 1;
+              else if (
+                rel.startsWith("downloads/") ||
+                rel.startsWith(`${EXTERNAL}/`) ||
+                (manifest.internal ?? []).some((i) => rel === i || rel.startsWith(i + "/"))
+              ) {
+                downloads += 1;
+              }
+            } else {
+              failed.push(rel);
+            }
+            zipfile.readEntry();
+          };
+          // The entry stream itself can fail (zlib); pipe() doesn't forward
+          // that, and an unhandled 'error' would crash the server post-swap.
+          stream.on("error", () => {
+            errored = true;
+            out.destroy();
+            advance(false);
+          });
+          stream.pipe(out);
+          out.on("close", () => advance(!errored));
+          out.on("error", (e: NodeJS.ErrnoException) => {
+            console.error(`[restore] could not write ${rel}:`, e);
+            errored = true;
+            out.destroy();
+            advance(false);
+          });
+        });
+      });
+      zipfile.on("end", () => resolve());
+      zipfile.on("error", () => reject(new RestoreError("The backup archive is damaged.")));
+      zipfile.readEntry();
+    });
+  } finally {
+    try {
+      zipfile.close();
+    } catch {
+      /* already closed */
+    }
+  }
+  return { covers, downloads, failed };
+}
+
+/** Stream the uploaded zip into the data dir (bounded, backpressure-aware). */
+async function receiveZip(req: Request): Promise<string> {
+  const tmp = path.join(DATA.dir, `.restore-${Date.now()}.zip`);
+  await new Promise<void>((resolve, reject) => {
+    const out = fs.createWriteStream(tmp);
+    let size = 0;
+    let discard = false; // over cap or disk error: stop WRITING, keep draining
+    const fail = (message: string, status = 400) => {
+      try {
+        out.destroy();
+        fs.rmSync(tmp, { force: true });
+      } catch {
+        /* best-effort */
+      }
+      reject(new RestoreError(message, status));
+    };
+    req.on("data", (chunk: Buffer) => {
+      if (discard) return;
+      size += chunk.length;
+      if (size > MAX_RESTORE_BYTES) {
+        discard = true;
+        return;
+      }
+      if (!out.write(chunk)) {
+        req.pause();
+        out.once("drain", () => req.resume());
+      }
+    });
+    req.on("end", () => {
+      out.end(() => {
+        if (discard) fail("The backup is larger than 64 GB.", 413);
+        else resolve();
+      });
+    });
+    req.on("error", (e: Error) => fail(`Upload failed: ${e.message}`));
+    req.on("close", () => {
+      if (!req.readableEnded) fail("The upload was interrupted.");
+    });
+    out.on("error", (e: NodeJS.ErrnoException) => {
+      discard = true;
+      fail(`Could not store the upload: ${e.message}`);
+    });
+  });
+  return tmp;
+}
+
+/**
+ * Receive a backup zip and replace this installation's library with it.
+ *
+ * Order matters: manifest verified → database extracted + every entry name
+ * validated → incoming db probed → db swapped (with a restore point) →
+ * payload written → paths remapped → counts reported.
+ *
+ * Anything that can fail because the ZIP is bad happens before the swap, so
+ * it leaves the current library completely untouched; a failure AT the swap
+ * rolls back automatically; and payload files are only ever written once the
+ * new database is live, so a rollback can no longer leave new cover/download
+ * files beside the old database.
+ */
+export async function receiveAndRestore(req: Request): Promise<RestoreSummary> {
+  if (restoreActive) {
+    // Refuse BEFORE consuming the body so the second upload is cheap.
+    throw new RestoreError("A restore is already running.", 409);
+  }
+  // A running scan holds an in-memory file list across the swap and keeps
+  // ingesting into whatever getDb() points at — refuse before the upload.
+  if (getScanStatus().scanning) {
+    throw new RestoreError("A scan is running — wait for it to finish, then import again.", 409);
+  }
+  restoreActive = true;
+  try {
+    return await receiveAndRestoreLocked(req);
+  } finally {
+    restoreActive = false;
+  }
+}
+
+async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
+  const zipPath = await receiveZip(req);
+  let incomingDb: string | null = null;
+  let manifest: BackupManifest | null = null;
+  try {
+    manifest = await readManifest(zipPath);
+
+    // Pass 2a: the incoming database ONLY — while sweeping every entry name
+    // through the zip-slip check. Nothing live is touched at this point.
+    incomingDb = await extractDatabase(zipPath, manifest);
+    if (!fs.existsSync(incomingDb)) {
+      throw new RestoreError("The backup does not contain a library database.");
+    }
+    await probeDatabase(incomingDb);
+
+    // ---- swap the database (the only moment the db is closed) ----
+    closeDatabase();
+    try {
+      const restorePoint = `${DATA.dbPath}.before-restore`;
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          fs.rmSync(`${restorePoint}${suffix}`, { force: true });
+        } catch {
+          /* fresh restore point */
+        }
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        const src = `${DATA.dbPath}${suffix}`;
+        if (fs.existsSync(src)) fs.copyFileSync(src, `${restorePoint}${suffix}`);
+      }
+      for (const suffix of ["", "-wal", "-shm"]) {
+        try {
+          fs.rmSync(`${DATA.dbPath}${suffix}`, { force: true });
+        } catch {
+          /* replaced below */
+        }
+      }
+      fs.renameSync(incomingDb, DATA.dbPath);
+      await openDatabase();
+    } catch {
+      // The imported db is unusable — put the user's library straight back.
+      try {
+        const restorePoint = `${DATA.dbPath}.before-restore`;
+        for (const suffix of ["", "-wal", "-shm"]) {
+          const src = `${restorePoint}${suffix}`;
+          if (fs.existsSync(src)) {
+            fs.rmSync(`${DATA.dbPath}${suffix}`, { force: true });
+            fs.copyFileSync(src, `${DATA.dbPath}${suffix}`);
+          }
+        }
+      } catch {
+        /* reported below either way */
+      }
+      await openDatabase().catch(() => undefined);
+      throw new RestoreError(
+        "The backup's database could not be opened — your previous library was restored intact.",
+      );
+    }
+
+    // ---- payload: written only AFTER the swap committed ----
+    //
+    // The old order extracted everything first, so a rolled-back swap left the
+    // backup's covers/downloads already overwritten on disk next to the OLD
+    // database — a mixed state no rollback could undo. Individual write
+    // failures are collected (not fatal) and reported via `note`.
+    const files = await extractFiles(zipPath, manifest);
+
+    // ---- remap absolute paths from the exporting machine ----
+    //
+    // Longest-prefix-first, each path claimed exactly once: source folders can
+    // NEST — importing a loose file registers its parent, which may be a
+    // directory that CONTAINS the data dir. Without claiming, such a broad
+    // external prefix would rewrite paths the data dir already owns (identity
+    // claim counts: same-machine restores keep data-dir paths untouched).
+    const mappings = [
+      ...(manifest.dataDir ? [{ from: manifest.dataDir, to: DATA.dir }] : []),
+      ...(manifest.external ?? []).map((e) => ({
+        from: e.from,
+        to: path.join(DATA.dir, sanitizeName(e.as)),
+      })),
+    ]
+      .filter((m) => m.from.length > 0)
+      .sort((a, b) => b.from.length - a.from.length);
+
+    const claim = (value: string): string | null => {
+      const lower = value.toLowerCase();
+      for (const m of mappings) {
+        const matches = value.startsWith(m.from) || lower.startsWith(m.from.toLowerCase());
+        if (!matches) continue;
+        if (value.length === m.from.length) return path.normalize(m.to);
+        // Boundary: `C:\data` may claim `C:\data\x`, never `C:\data-old\x`.
+        // Mappings are longest-first, so a shorter mapping may still be the
+        // right one — keep looking instead of stopping at a bare prefix.
+        const next = value[m.from.length];
+        if (next === "/" || next === "\\") return path.normalize(m.to + value.slice(m.from.length));
+      }
+      return null;
+    };
+
+    // External sources get their real folder even when the zip carried no
+    // files (an empty source still deserves a scannable path, not the old
+    // machine's dead one).
+    for (const ext of manifest.external ?? []) {
+      try {
+        fs.mkdirSync(path.join(DATA.dir, sanitizeName(ext.as)), { recursive: true });
+      } catch {
+        /* reported below if it matters */
+      }
+    }
+
+    const db = getDb();
+    let remapped = 0;
+    const songs = db.prepare("SELECT id, file_path FROM songs").all() as Array<{
+      id: number;
+      file_path: string;
+    }>;
+    const setSong = db.prepare("UPDATE songs SET file_path = ? WHERE id = ?");
+    for (const row of songs) {
+      const next = claim(row.file_path);
+      if (next !== null && next !== row.file_path) {
+        setSong.run(next, row.id);
+        remapped += 1;
+      }
+    }
+    const folders = db.prepare("SELECT id, path FROM music_folders").all() as Array<{
+      id: number;
+      path: string;
+    }>;
+    const setFolder = db.prepare("UPDATE music_folders SET path = ? WHERE id = ?");
+    for (const row of folders) {
+      const next = claim(row.path);
+      if (next !== null && next !== row.path) setFolder.run(next, row.id);
+    }
+    const settings = getSettings();
+    if (settings.scanDir) {
+      const next = claim(settings.scanDir);
+      if (next !== null && next !== settings.scanDir) updateSettings({ scanDir: next });
+    }
+
+    const summary: RestoreSummary = {
+      songs: (db.prepare("SELECT COUNT(*) AS n FROM songs").get() as { n: number }).n,
+      folders: (db.prepare("SELECT COUNT(*) AS n FROM app_folders").get() as { n: number }).n,
+      covers: files.covers,
+      downloads: files.downloads,
+      remapped,
+      external: (manifest.external ?? []).length,
+    };
+    if (files.failed.length > 0) {
+      summary.note =
+        `${files.failed.length} file${files.failed.length === 1 ? "" : "s"} could not be written ` +
+        `(${files.failed.slice(0, 3).join(", ")}${files.failed.length > 3 ? ", …" : ""}) — ` +
+        "the database was restored, but those cover/audio files are missing.";
+      console.error("[restore] files not written:", files.failed);
+    }
+    return summary;
+  } finally {
+    try {
+      fs.rmSync(zipPath, { force: true });
+      if (incomingDb) {
+        // A read-only probe can leave journal files beside the temp db.
+        for (const suffix of ["", "-wal", "-shm"]) {
+          fs.rmSync(`${incomingDb}${suffix}`, { force: true });
+        }
+      }
+    } catch {
+      /* best-effort */
+    }
+    // Idempotent: guarantees the server is serving again even if the swap
+    // failed between closeDatabase() and the rollback path.
+    await openDatabase();
+  }
+}

@@ -1,0 +1,99 @@
+{
+  "name": "@opera-music/desktop",
+  "version": "1.8.3",
+  "private": true,
+  "description": "Opera Music desktop shell (Electron + tray).",
+  "license": "GPL-3.0-only",
+  "author": "ヨルヌイ|Yorunuito",
+  "main": "main.cjs",
+  "scripts": {
+    "start": "electron .",
+    "dist": "electron-builder --win",
+    "typecheck": "node --check main.cjs && node --check preload.cjs"
+  },
+  "devDependencies": {
+    "electron": "^43.3.0",
+    "electron-builder": "^26.15.3",
+    "rcedit": "^5.0.2"
+  },
+  "build": {
+    "appId": "com.local.opera-music",
+    "productName": "Opera Music",
+    "executableName": "Opera Music",
+    "electronVersion": "43.3.0",
+    "asar": false,
+    "npmRebuild": false,
+    "directories": {
+      "output": "../release",
+      "buildResources": "../build"
+    },
+    "files": [
+      "main.cjs",
+      "preload.cjs",
+      "!**/node_modules/**/*"
+    ],
+    "extraResources": [
+      {
+        "from": "../server/dist",
+        "to": "server-dist"
+      },
+      {
+        "from": "../server/dist/node_modules",
+        "to": "server-dist/node_modules"
+      },
+      {
+        "from": "../web/dist",
+        "to": "web-dist"
+      },
+      {
+        "from": "../engine",
+        "to": "engine",
+        "filter": [
+          "**/*",
+          "!**/.venv/**",
+          "!**/__pycache__/**",
+          "!**/*.pyc",
+          "!**/.pytest_cache/**",
+          "!**/downloads/**",
+          "!**/data/**",
+          "!**/.cache/**"
+        ]
+      },
+      {
+        "from": "../build/engine-runtime",
+        "to": "engine-runtime"
+      },
+      {
+        "from": "../build/engine-bin",
+        "to": "bin"
+      },
+      {
+        "from": "../build/icon.png",
+        "to": "brand/icon.png"
+      }
+    ],
+    "win": {
+      "target": [
+        "nsis",
+        "portable"
+      ],
+      "signAndEditExecutable": false,
+      "icon": "../build/icon.ico"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "Opera Music",
+      "include": "../build/installer.nsh",
+      "installerIcon": "../build/icon.ico",
+      "uninstallerIcon": "../build/icon.ico",
+      "warningsAsErrors": false
+    },
+    "portable": {
+      "artifactName": "Opera-Music-Portable-${version}.exe"
+    },
+    "afterPack": "scripts/after-pack.cjs"
+  }
+}

@@ -1,0 +1,11 @@
+# One form everywhere: LF in the repository AND in the working tree, on every
+# platform. Without this, core.autocrlf=true checks some files out as CRLF and
+# others as LF, so identical content hashed differently across checkouts.
+* text=auto eol=lf
+
+# Binary assets are never touched by the text rules above.
+*.png binary
+*.jpg binary
+*.ico binary
+*.woff2 binary
+*.mp3 binary

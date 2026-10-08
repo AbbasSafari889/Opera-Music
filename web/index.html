@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#0a0a0a" />
+    <meta
+      name="description"
+      content="Opera Music — a local-first music player and library manager. Everything stays on your machine."
+    />
+    <link rel="manifest" href="/manifest.webmanifest" />
+    <link rel="icon" href="/icon.png" type="image/png" />
+    <title>Opera Music</title>
+    <!-- Paint the right theme before first render (no flash of the wrong mode). -->
+    <script>
+      (function () {
+        try {
+          var m = localStorage.getItem("opera-theme") || "system";
+          var d = m === "system"
+            ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
+            : m;
+          document.documentElement.dataset.theme = d;
+          var t = document.querySelector('meta[name="theme-color"]');
+          if (t) t.setAttribute("content", d === "light" ? "#ffffff" : "#0a0a0a");
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
+  </head>
+  <body>
+    <div id="root"></div>
+    <script type="module" src="/src/main.tsx"></script>
+  </body>
+</html>
