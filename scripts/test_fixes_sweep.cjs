@@ -1,4 +1,4 @@
-// Regression verification test for the 32-bug fix sweep plus the 1.8.4 fixes
+// Regression verification test for the 32-bug sweep plus the 1.8.4/1.8.5 fixes
 "use strict";
 
 const assert = require("node:assert");
@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 
-console.log("=== Running 62-check sweep verification (32 original + 1.8.4) ===");
+console.log("=== Running 64-check sweep verification (32 original + 1.8.4 + 1.8.5) ===");
 
 // 1. Check syntax and patterns across server, web, and engine
 function checkPattern(file, patterns, antiPatterns = []) {
@@ -194,4 +194,14 @@ checkPattern("web/src/pages/Library.tsx", [/setDebouncedSearch/, /250/]);
 // 20. Backups carry sidecars next to external audio.
 checkPattern("server/src/services/restoreService.ts", [/walkBackupFiles/, /audioStems/]);
 
-console.log("All 62 sweep checks verified successfully!");
+// ===========================================================================
+// 1.8.5 — sidebar items are pointer-only (no TAB/arrow focus ring)
+// ===========================================================================
+{
+  const sidebar = fs.readFileSync(path.join(root, "web/src/components/Sidebar.tsx"), "utf8");
+  const count = (sidebar.match(/tabIndex=\{-1\}/g) || []).length;
+  assert.ok(count >= 8, `sidebar still has keyboard-focusable rows (${count}/8 opted out)`);
+}
+checkPattern("web/src/styles/global.css", [/\.sidebar :focus-visible \{ outline: none; \}/]);
+
+console.log("All 64 sweep checks verified successfully!");

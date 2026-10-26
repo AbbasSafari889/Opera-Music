@@ -86,16 +86,32 @@ export function Sidebar() {
             <LibraryIcon size={22} />
             <span>Your Library</span>
           </span>
-          <button type="button" className="lib-add" title="New folder" onClick={() => setPage("folders")}>
+          <button
+            type="button"
+            tabIndex={-1}
+            className="lib-add"
+            title="New folder"
+            onClick={() => setPage("folders")}
+          >
             <PlusIcon size={20} />
           </button>
         </div>
 
         <div className="lib-tabs">
-          <button type="button" className={`lib-tab ${tab === "folders" ? "active" : ""}`} onClick={() => setTab("folders")}>
+          <button
+            type="button"
+            tabIndex={-1}
+            className={`lib-tab ${tab === "folders" ? "active" : ""}`}
+            onClick={() => setTab("folders")}
+          >
             Folders
           </button>
-          <button type="button" className={`lib-tab ${tab === "all" ? "active" : ""}`} onClick={() => setTab("all")}>
+          <button
+            type="button"
+            tabIndex={-1}
+            className={`lib-tab ${tab === "all" ? "active" : ""}`}
+            onClick={() => setTab("all")}
+          >
             All
           </button>
         </div>
@@ -103,6 +119,7 @@ export function Sidebar() {
         <div className="lib-list">
           <button
             type="button"
+            tabIndex={-1}
             className={`lib-row ${page === "library" ? "active" : ""}`}
             aria-current={page === "library" ? "page" : undefined}
             onClick={() => setPage("library")}
@@ -115,6 +132,7 @@ export function Sidebar() {
           </button>
           <button
             type="button"
+            tabIndex={-1}
             className={`lib-row ${page === "favorites" ? "active" : ""}`}
             aria-current={page === "favorites" ? "page" : undefined}
             onClick={() => setPage("favorites")}
@@ -160,6 +178,7 @@ function FolderRow({
       <div className="lib-row-group" style={{ paddingLeft: 8 + depth * 14 }}>
         <button
           type="button"
+          tabIndex={-1}
           className={`lib-row ${drop.over ? "drop-over" : ""}`}
           onClick={() => onOpen(node.id)}
           onDragOver={drop.onDragOver}
@@ -181,6 +200,7 @@ function FolderRow({
         {hasChildren && (
           <button
             type="button"
+            tabIndex={-1}
             className={`lib-toggle ${open ? "" : "closed"}`}
             aria-label={open ? `Collapse ${node.name}` : `Expand ${node.name}`}
             aria-expanded={open}
@@ -213,6 +233,7 @@ function FlatFolderRow({ node, onOpen }: { node: FolderNode; onOpen: (id: number
   return (
     <button
       type="button"
+      tabIndex={-1}
       className={`lib-row ${drop.over ? "drop-over" : ""}`}
       onClick={() => onOpen(node.id)}
       onDragOver={drop.onDragOver}

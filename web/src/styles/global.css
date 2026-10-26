@@ -599,6 +599,10 @@ button:focus:not(:focus-visible) { outline: none; }
   margin-left: 14px;
 }
 
+/* Sidebar rows are pointer targets. The owner asked for no white focus ring
+   around them (TAB / arrow navigation); tabIndex={-1} keeps them out of the
+   tab order, and this also hides a programmatic focus ring. */
+.sidebar :focus-visible { outline: none; }
 .lib-footer { padding: 8px; border-top: 1px solid var(--border); display: flex; align-items: center; gap: 8px; font-size: 11px; color: var(--text-dim); }
 .dot { width: 8px; height: 8px; border-radius: 50%; background: var(--green-ink); flex-shrink: 0; }
 .lib-toggle { border: none; background: transparent; color: var(--text-dim); padding: 4px 6px; display: inline-flex; margin-left: auto; border-radius: 50%; flex-shrink: 0; transition: color var(--dur-fast) var(--ease), background var(--dur-fast) var(--ease); }
