@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 
-console.log("=== Running 64-check sweep verification (32 original + 1.8.4 + 1.8.5) ===");
+console.log("=== Running 66-check sweep verification (32 original + 1.8.4 + 1.8.5) ===");
 
 // 1. Check syntax and patterns across server, web, and engine
 function checkPattern(file, patterns, antiPatterns = []) {
@@ -195,13 +195,17 @@ checkPattern("web/src/pages/Library.tsx", [/setDebouncedSearch/, /250/]);
 checkPattern("server/src/services/restoreService.ts", [/walkBackupFiles/, /audioStems/]);
 
 // ===========================================================================
-// 1.8.5 — sidebar items are pointer-only (no TAB/arrow focus ring)
+// 1.8.5 — pointer-only UI: no focus ring anywhere, no TAB navigation
 // ===========================================================================
 {
   const sidebar = fs.readFileSync(path.join(root, "web/src/components/Sidebar.tsx"), "utf8");
   const count = (sidebar.match(/tabIndex=\{-1\}/g) || []).length;
   assert.ok(count >= 8, `sidebar still has keyboard-focusable rows (${count}/8 opted out)`);
 }
-checkPattern("web/src/styles/global.css", [/\.sidebar :focus-visible \{ outline: none; \}/]);
+checkPattern("web/src/styles/global.css", [
+  /:focus,\s*:focus-visible \{ outline: none !important; \}/,
+  /\.search-box:focus-within \{ box-shadow: none; \}/,
+]);
+checkPattern("web/src/hooks/useKeyboard.ts", [/e\.key === "Tab"/, /e\.preventDefault\(\)/]);
 
-console.log("All 64 sweep checks verified successfully!");
+console.log("All 66 sweep checks verified successfully!");

@@ -53,6 +53,13 @@ export function useKeyboard(h: ShortcutHandlers): void {
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
+      // App-wide: TAB must not move focus (owner request). This stops the
+      // browser/Electron from focusing items and controls, so no focus ring or
+      // focus-driven state can appear anywhere. Mouse/touch is untouched.
+      if (e.key === "Tab") {
+        e.preventDefault();
+        return;
+      }
       if (shortcutCapture) return;
       if (isTyping(e.target)) return;
       const combo = comboFromEvent(e);

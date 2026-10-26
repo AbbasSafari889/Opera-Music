@@ -145,8 +145,11 @@ a { color: inherit; text-decoration: none; }
 code, kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.9em; }
 kbd { background: var(--elevated); border-radius: 5px; padding: 1px 5px; color: var(--text-sub); }
 
-/* One focus ring for the whole app — grayscale, visible, never a glow. */
-:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+/* App-wide: no focus ring anywhere (owner request). TAB is also blocked in
+   useKeyboard, so keyboard navigation cannot move focus onto items. Inputs
+   keep their normal border; nothing draws a white outline. */
+:focus,
+:focus-visible { outline: none !important; }
 button:focus:not(:focus-visible) { outline: none; }
 /* Off-screen until focused, then a solid bar — the keyboard's way past the
    sidebar and player. */
@@ -651,7 +654,8 @@ button:focus:not(:focus-visible) { outline: none; }
 .hero { margin-bottom: 24px; }
 
 .search-box { display: flex; align-items: center; gap: 8px; background: var(--search-bg); border-radius: 500px; padding: 6px 12px; color: var(--search-fg); min-width: 280px; transition: box-shadow var(--dur-fast) var(--ease); }
-.search-box:focus-within { box-shadow: 0 0 0 2px var(--focus-soft); }
+/* Focus inside the search box draws no ring either. */
+.search-box:focus-within { box-shadow: none; }
 .search-box input { flex: 1; min-width: 0; border: none; background: transparent; color: var(--search-fg); outline: none; font-size: 14px; }
 .search-box input::placeholder { color: var(--search-placeholder); }
 
@@ -927,7 +931,8 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
 .edit-form { display: flex; flex-direction: column; gap: 14px; }
 .edit-form label { display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--text-sub); font-weight: 600; }
 .edit-form input, .edit-form select { border: 1px solid var(--border); background: var(--bg); border-radius: 8px; padding: 10px 12px; font-size: 14px; outline: none; min-width: 0; }
-.edit-form input:focus, .edit-form select:focus { border-color: var(--text); }
+/* No focus ring/border change: the field border stays as it was. */
+.edit-form input:focus, .edit-form select:focus { border-color: var(--border); }
 .cover-edit-row { display: flex; gap: 18px; align-items: center; }
 .cover-edit-row .cover-art { border-radius: 8px; }
 .cover-edit-controls { display: flex; flex-direction: column; gap: 10px; }
@@ -1359,7 +1364,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
 .hd-bubble:hover .hd-bubble-glass { transform: scale(1.06); border-color: var(--text-dim); }
 .hd-bubble:active .hd-bubble-glass { transform: scale(0.94); }
 .hd-bubble:focus-visible { outline: none; }
-.hd-bubble:focus-visible .hd-bubble-glass { outline: 2px solid var(--text); outline-offset: 3px; }
+.hd-bubble:focus-visible .hd-bubble-glass { outline: none; }
 .hd-bubble-fill {
   position: absolute;
   left: 0;

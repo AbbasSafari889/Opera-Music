@@ -3,7 +3,7 @@
 [![Version](https://img.shields.io/badge/Version-1.8.5-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
-[![Test Suite](https://img.shields.io/badge/Tests-462%20Passing-brightgreen.svg)](#tests)
+[![Test Suite](https://img.shields.io/badge/Tests-464%20Passing-brightgreen.svg)](#tests)
 [![Author](https://img.shields.io/badge/Author-%E3%83%A8%E3%83%AB%E3%83%8C%E3%82%A4%7CYorunuito-blueviolet.svg)](#license)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Font License](https://img.shields.io/badge/Font%20License-OFL%201.1-lightgrey.svg)](web/public/fonts/LICENSE-FONTS.txt)
@@ -153,7 +153,7 @@ opera-music/
 ├── scripts/                  # build & test tooling
 │   ├── selfcheck.cjs         #   end-to-end suite against a throwaway data dir (npm test)
 │   ├── test_bug_hunt.cjs     #   the 93-check bug hunt: static proof + live HTTP sweep
-│   ├── test_fixes_sweep.cjs  #   64-check regression test: 32 original + 1.8.4/1.8.5 fixes
+│   ├── test_fixes_sweep.cjs  #   66-check regression test: 32 original + 1.8.4/1.8.5 fixes
 │   ├── stage-server-deps.cjs #   prod dependency closure → server/dist/node_modules
 │   ├── stage-engine-runtime.cjs # bundled Python/ffmpeg/node + relocation smoke test
 │   ├── generate-icons.cjs    #   Icon/*.png → build/icon.ico
@@ -338,10 +338,10 @@ cannot observe (CoverArt recovery, keyboard guards, tray lifecycle, toast layout
 service worker, ARIA structure).
 
 The **1.8.5 regression sweep** checks the 32 original structural/behavioral fixes,
-all 20 fixes from the 1.8.4 audit, and the 1.8.5 sidebar-focus change:
+all 20 fixes from the 1.8.4 audit, and the 1.8.5 app-wide focus change:
 
 ```bash
-npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (64 checks)
+npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (66 checks)
 ```
 
 The engine ships with its own pytest suite:
