@@ -257,12 +257,14 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.4** are located in [`release/`](release/):
+Ready-to-run Windows x64 packages for **v1.8.4** are on the
+[Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
+(building locally writes the same two files to `release/`):
 
 | Package | Description |
 |---|---|
-| `Opera Music Setup 1.8.4.exe` | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
-| `Opera-Music-Portable-1.8.4.exe` | **Portable Executable:** Standalone single-file, zero installation required |
+| [`Opera-Music-Setup-1.8.4.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.4/Opera-Music-Setup-1.8.4.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
+| [`Opera-Music-Portable-1.8.4.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.4/Opera-Music-Portable-1.8.4.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
 
 ### Requirements
 
