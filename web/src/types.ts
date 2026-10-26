@@ -158,8 +158,3 @@ export const previewUrl = (jobId: string, trackId: string): string =>
 export const coverUrl = (songId: number): string => `/api/covers/${songId}`;
 export const folderCoverUrl = (folderId: number): string => `/api/folders/${folderId}/cover`;
 export const audioUrl = (songId: number): string => `/api/audio/${songId}`;
-
-/** True if a stored cover path points at an animated MP4 video. */
-export function isVideoPath(path: string | null | undefined): boolean {
-  return !!path && path.toLowerCase().endsWith(".mp4");
-}

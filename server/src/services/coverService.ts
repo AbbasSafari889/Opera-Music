@@ -135,5 +135,3 @@ export function deleteCoverForSong(song: { coverPath: string | null }): void {
 export function deleteCoverForFolder(folder: { coverPath: string | null }): void {
   deleteCover(folder.coverPath);
 }
-
-export { coverExtForMime };

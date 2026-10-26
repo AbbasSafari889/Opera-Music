@@ -232,7 +232,8 @@ FunctionEnd
     ${OrIf} ${FileExists} "$DataDir\covers\*.*"
       MessageBox MB_YESNO|MB_ICONQUESTION|MB_DEFBUTTON2 \
         "Also delete the Opera Music data folder?$\r$\n$\r$\n$DataDir$\r$\n$\r$\n\
-        This removes the library database and cover art. Your music files are NOT touched.$\r$\n\
+        This removes the library database, its automatic backups, cover art and the \
+        download engine's cache/environment. Your music files are NOT touched.$\r$\n\
         Choose No to keep the library for a later reinstall." \
         /SD IDNO IDYES deleteData
         Goto done
@@ -244,7 +245,21 @@ FunctionEnd
         Delete "$DataDir\library.db"
         Delete "$DataDir\library.db-wal"
         Delete "$DataDir\library.db-shm"
+        ; The pre-update / pre-restore snapshots are library databases too;
+        ; leaving them behind contradicted "the library is deleted".
+        Delete "$DataDir\library.db.bak"
+        Delete "$DataDir\library.db.before-restore"
+        Delete "$DataDir\library.db.before-restore-wal"
+        Delete "$DataDir\library.db.before-restore-shm"
+        Delete "$DataDir\engine-analytics.db"
+        Delete "$DataDir\engine-analytics.db-wal"
+        Delete "$DataDir\engine-analytics.db-shm"
+        Delete "$DataDir\engine-lyrics.db"
+        Delete "$DataDir\engine-lyrics.db-wal"
+        Delete "$DataDir\engine-lyrics.db-shm"
         RMDir /r "$DataDir\covers"
+        RMDir /r "$DataDir\engine-venv"
+        RMDir /r "$DataDir\unstream-jobs"
         ; Removes the folder only if we just emptied it; anything else stays.
         RMDir "$DataDir"
     ${EndIf}

@@ -54,8 +54,11 @@ libraryRouter.post(
   "/by-ids",
   handle(async (req, res) => {
     const ids = req.body?.ids;
-    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 5000 || ids.some((v) => !Number.isInteger(v))) {
-      return res.status(400).json({ error: "A non-empty array of integer ids is required (max 5000)" });
+    // "Play all" can legitimately queue a whole 5,000+ library, and session
+    // restore then sends those ids back. 20,000 stays under SQLite's variable
+    // cap (32,766) while covering the documented scale.
+    if (!Array.isArray(ids) || ids.length === 0 || ids.length > 20_000 || ids.some((v) => !Number.isInteger(v))) {
+      return res.status(400).json({ error: "A non-empty array of integer ids is required (max 20000)" });
     }
     res.json({ songs: getSongsByIds(ids as number[]) });
   }),

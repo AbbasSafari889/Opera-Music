@@ -110,7 +110,8 @@ export default function App() {
 
   // Hold the Now Playing panel (and the drop overlay) mounted through their
   // exit animation — React would otherwise unmount them on the frame they close.
-  const npPresence = usePresence(npOpen, 200);
+  // Matches --dur (220 ms); 200 cut the exit animation short.
+  const npPresence = usePresence(npOpen, 220);
 
   // ---- Drag & drop files/folders onto the window (desktop only) ----
   const [dropping, setDropping] = useState(false);

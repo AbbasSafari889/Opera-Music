@@ -1,7 +1,7 @@
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { DATA, WEB_DIR } from "./config.js";
+import { DATA, HOST, WEB_DIR } from "./config.js";
 import { libraryRouter } from "./routes/library.js";
 import { favoritesRouter } from "./routes/favorites.js";
 import { foldersRouter } from "./routes/folders.js";
@@ -44,6 +44,49 @@ export function createApp(): express.Express {
         "form-action 'self'",
       ].join("; "),
     );
+    next();
+  });
+
+  // ---- Local-only request gate ----
+  // The API has no authentication and usually binds loopback. Without this,
+  // any web page could POST simple cross-site requests at it (favorite/play),
+  // and DNS rebinding could read the whole library through a same-origin fetch
+  // (Host: evil.example). Browsers cannot forge either header, so checking them
+  // is enough. LAN mode is an explicit opt-in (OPERA_HOST), so the Host check
+  // only runs for the default loopback bind; the Origin check always runs.
+  const LOOPBACK_HOSTS = new Set(["localhost", "127.0.0.1", "::1", "[::1]"]);
+  const loopbackBind =
+    HOST === "127.0.0.1" || HOST === "localhost" || HOST === "::1";
+  const hostnameOf = (value: string | undefined): string => {
+    if (!value) return "";
+    try {
+      return new URL(`http://${value}`).hostname.toLowerCase();
+    } catch {
+      return "";
+    }
+  };
+  app.use((req, res, next) => {
+    const host = hostnameOf(req.headers.host);
+    // A request with no readable Host (HTTP/1.0, a proxy) is refused on the
+    // default bind: nothing legitimate reaches this server that way.
+    if (!host || (loopbackBind && !LOOPBACK_HOSTS.has(host))) {
+      return res.status(403).json({ error: "Forbidden host" });
+    }
+    const origin = req.headers.origin;
+    if (origin) {
+      let originHost = "";
+      try {
+        const parsed = new URL(origin);
+        if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+          originHost = parsed.hostname.toLowerCase();
+        }
+      } catch {
+        /* "null" or malformed — refused below */
+      }
+      if (!originHost || (!LOOPBACK_HOSTS.has(originHost) && originHost !== host)) {
+        return res.status(403).json({ error: "Forbidden origin" });
+      }
+    }
     next();
   });
 

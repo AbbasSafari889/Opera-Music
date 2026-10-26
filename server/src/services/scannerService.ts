@@ -50,6 +50,13 @@ function isUserHome(p: string): boolean {
   return path.resolve(p).toLowerCase() === path.resolve(os.homedir()).toLowerCase();
 }
 
+/** Same directory identity, ignoring drive-letter case and symlinks/junctions. */
+function samePath(a: string, b: string): boolean {
+  const ca = canonicalPath(a);
+  const cb = canonicalPath(b);
+  return process.platform === "win32" ? ca.toLowerCase() === cb.toLowerCase() : ca === cb;
+}
+
 /**
  * Register (or refresh) the source-folder row for a directory; null when the
  * directory is a drive root or user home directory.
@@ -57,10 +64,20 @@ function isUserHome(p: string): boolean {
  * A whole drive or user home must never become a source folder: dropping one loose audio
  * file at `C:\` or home used to register it, and the next backup would walk
  * (and archive) the entire disk. Callers treat null as "this path is refused".
+ *
+ * The path is canonicalized and matched case-insensitively on Windows: the
+ * same folder reached as `C:\Music`, `c:\music` or through a junction used to
+ * insert a SECOND row, re-read every song once (its folder_id changed) and
+ * classify the same tree twice in backups.
  */
 function registerSourceFolder(dir: string): number | null {
-  const abs = path.resolve(dir);
+  const abs = canonicalPath(path.resolve(dir));
   if (isDriveRoot(abs) || isUserHome(abs)) return null;
+  const existing = getDb()
+    .prepare("SELECT id, path FROM music_folders")
+    .all() as Array<{ id: number; path: string }>;
+  const match = existing.find((row) => samePath(row.path, abs));
+  if (match) return match.id;
   const row = getOrCreateFolderStmt().get(path.basename(abs), abs, Date.now()) as
     | { id: number }
     | undefined;
@@ -235,7 +252,10 @@ async function doScan(dirPath: string, started: number): Promise<ScanResult> {
   if (!fs.existsSync(normalized) || !fs.statSync(normalized).isDirectory()) {
     throw new Error(`Not a readable directory: ${dirPath}`);
   }
-  if (isDriveRoot(normalized)) {
+  // Check the canonical target too: a junction/symlink can point at a drive
+  // root or the user's home while its own path looks like an ordinary folder.
+  const canonicalDir = canonicalPath(normalized);
+  if (isDriveRoot(canonicalDir)) {
     // Surfaced as a 400 by handle() via err.status: scanning a whole drive is
     // refused at the source, so no walk — and no later backup of one — can
     // ever span an entire disk.
@@ -244,8 +264,16 @@ async function doScan(dirPath: string, started: number): Promise<ScanResult> {
       { status: 400 },
     );
   }
+  if (isUserHome(canonicalDir)) {
+    // Same client-error class as a drive root. This used to fall through to
+    // registerSourceFolder's null and surface as an opaque 500 "Internal error".
+    throw Object.assign(
+      new Error(`Refusing to scan the user home folder — choose a folder inside it: ${dirPath}`),
+      { status: 400 },
+    );
+  }
 
-  const folderId = registerSourceFolder(normalized);
+  const folderId = registerSourceFolder(canonicalDir);
   if (folderId === null) throw new Error("Failed to register music folder");
 
   // Collect raw paths, then dedupe by canonical (real) path so the same file

@@ -1,4 +1,4 @@
-// Regression verification test for the 32-bug fix sweep
+// Regression verification test for the 32-bug fix sweep plus the 1.8.4 fixes
 "use strict";
 
 const assert = require("node:assert");
@@ -7,7 +7,7 @@ const path = require("node:path");
 
 const root = path.resolve(__dirname, "..");
 
-console.log("=== Running 32-bug sweep verification ===");
+console.log("=== Running 62-check sweep verification (32 original + 1.8.4) ===");
 
 // 1. Check syntax and patterns across server, web, and engine
 function checkPattern(file, patterns, antiPatterns = []) {
@@ -108,4 +108,90 @@ checkPattern("web/src/pages/Downloads.tsx", [/player\.pause\(\)/, /el\.volume = 
 // Bug 31: downloadBusy in Settings.tsx ignores done status
 checkPattern("web/src/pages/Settings.tsx", [/activeDownload\.status === "fetching" \|\| activeDownload\.status === "finalizing"/]);
 
-console.log("All 32 sweep checks verified successfully!");
+// ===========================================================================
+// 1.8.4 — the 20 bugs found in the full audit
+// ===========================================================================
+
+// 1. Animated (MP4) covers are visible again.
+checkPattern("web/src/styles/global.css", [/\.cover-video \{[^}]*opacity: 1/]);
+
+// 2. "Play" queues every matching row, not just the loaded page.
+checkPattern("web/src/hooks/usePaginatedSongs.ts", [/const loadAll = useCallback/, /limit: wanted/]);
+checkPattern("web/src/pages/Library.tsx", [/loadAll/, /void playAll\(\)/]);
+checkPattern("web/src/pages/Favorites.tsx", [/loadAll/, /void playAll\(\)/]);
+checkPattern("web/src/pages/Folders.tsx", [/loadAll/, /void playAll\(\)/]);
+
+// 3. Host / Origin gate on both local services.
+checkPattern("server/src/app.ts", [/Forbidden host/, /Forbidden origin/, /loopbackBind/]);
+checkPattern("engine/app/main.py", [/def _host_allowed/, /Forbidden host/]);
+
+// 4. Filenames are capped below the OS limit.
+checkPattern("server/src/services/downloadService.ts", [/slice\(0, 120\)/]);
+checkPattern("engine/app/downloader.py", [/\[:120\]/]);
+
+// 5. Scanning the user's home is a client error.
+checkPattern("server/src/services/scannerService.ts", [/Refusing to scan the user home folder/, /status: 400/]);
+
+// 6. One source-folder row per real folder (case/junction insensitive).
+checkPattern("server/src/services/scannerService.ts", [/function samePath/, /canonicalPath\(path\.resolve\(dir\)\)/]);
+
+// 7. The target folder is validated BEFORE the staged file is moved.
+{
+  const src = fs.readFileSync(path.join(root, "server/src/services/downloadService.ts"), "utf8");
+  const body = src.slice(src.indexOf("async function finalizeDownloadUnlocked"));
+  const check = body.indexOf("presetFolder");
+  const move = body.indexOf("placeUnique(");
+  assert.ok(
+    check > 0 && move > 0 && check < move,
+    `folder validation must precede the move (check=${check}, move=${move})`,
+  );
+}
+
+// 8. Restore / finalize cannot interleave; export refuses during restore.
+checkPattern("server/src/services/libraryExclusive.ts", [/beginFinalize/, /beginRestore/]);
+checkPattern("server/src/services/downloadService.ts", [/isRestoreActive\(\)/, /beginFinalize\(\)/]);
+checkPattern("server/src/services/restoreService.ts", [/isFinalizeActive\(\)/, /isRestoreActive\(\)/]);
+
+// 9. Starting the main player stops a preview.
+checkPattern("web/src/pages/Downloads.tsx", [/player\.subscribe\(\(e\) => \{[\s\S]{0,120}stopAudio\(\)/]);
+
+// 10. External links open in the user's browser from the desktop shell.
+checkPattern("desktop/main.cjs", [/shell\.openExternal/]);
+
+// 11. Large jobs poll at a slower cadence.
+checkPattern("web/src/downloadStore.ts", [/BIG_JOB_POLL_MS/, /\}, interval\);/]);
+
+// 12. Collage MP4s honour prefers-reduced-motion.
+checkPattern("web/src/pages/Folders.tsx", [/useReducedMotion/, /autoPlay=\{!reduced\}/]);
+
+// 13. Reorder is bounded below SQLite's variable cap.
+checkPattern("server/src/services/libraryService.ts", [/MAX_REORDER_IDS = 20_000/]);
+
+// 14. Uninstall "delete data" removes the database snapshots and engine state.
+checkPattern("build/installer.nsh", [/library\.db\.bak/, /engine-analytics\.db/, /engine-venv/]);
+
+// 15. Admin auth never 500s on a non-ASCII token.
+checkPattern("engine/app/main.py", [/compare_digest\(token\.encode/]);
+
+// 16. Embedded cover MIME is sniffed, not assumed.
+checkPattern("engine/app/downloader.py", [/def _sniff_cover/, /cover_mime/]);
+
+// 17. Switch/segmented state is exposed to assistive tech.
+checkPattern("web/src/pages/Settings.tsx", [
+  /aria-checked=\{!!settings\.shuffle\}/,
+  /aria-pressed=\{settings\.repeatMode/,
+]);
+checkPattern("web/src/components/AppHeader.tsx", [/aria-label="Search"/]);
+
+// 18. Now-Playing exit animation is not cut short; dead code is gone.
+checkPattern("web/src/App.tsx", [/usePresence\(npOpen, 220\)/]);
+checkPattern("server/src/routes/download.ts", [], [/ScanInProgressError/]);
+checkPattern("web/src/types.ts", [], [/isVideoPath/]);
+
+// 19. Search is debounced before it reaches the server.
+checkPattern("web/src/pages/Library.tsx", [/setDebouncedSearch/, /250/]);
+
+// 20. Backups carry sidecars next to external audio.
+checkPattern("server/src/services/restoreService.ts", [/walkBackupFiles/, /audioStems/]);
+
+console.log("All 62 sweep checks verified successfully!");

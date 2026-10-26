@@ -497,8 +497,16 @@ export function moveSongToFolder(songId: number, appFolderId: number | null): So
  * old 0..k values would collide with the new 0..n-1 and interleave with the
  * order the user just dragged into place.
  */
+/** Well below SQLite's variable cap (32766) and far above any real library. */
+const MAX_REORDER_IDS = 20_000;
+
 export function reorderSongs(ids: number[]): void {
   if (ids.length === 0) return;
+  if (ids.length > MAX_REORDER_IDS) {
+    // The route had no bound, so a large body produced "too many SQL
+    // variables" as a 500 instead of a client error.
+    throw badRequest(`Too many songs in one reorder (max ${MAX_REORDER_IDS}).`);
+  }
   const db = getDb();
   const now = Date.now();
 

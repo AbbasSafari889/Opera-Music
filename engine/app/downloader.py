@@ -83,7 +83,10 @@ def _stop_if_cancelled(should_cancel: Callable[[], bool] | None) -> None:
 
 
 def safe_filename(name: str) -> str:
-    return re.sub(r'[\\/:*?"<>|]', "_", name).strip().rstrip(".") or "track"
+    clean = re.sub(r'[\\/:*?"<>|]', "_", name).strip()
+    # Windows refuses a filename segment over 255 characters; a catalog title
+    # plus artist can exceed that, and yt-dlp would then fail every attempt.
+    return clean[:120].rstrip(".") or "track"
 
 
 def _with_ext(dest: Path, ext: str) -> Path:
@@ -306,17 +309,36 @@ def download_audio(
     raise DownloadError("no audio file was produced")
 
 
-def _cover_bytes(track: Track) -> bytes | None:
+def _sniff_cover(data: bytes) -> str:
+    """The image's real MIME. The URL's extension is not evidence: YouTube
+    thumbnails and SoundCloud artwork can be WebP, and catalogs hand out PNG."""
+    if data.startswith(b"\x89PNG\r\n\x1a\n"):
+        return "image/png"
+    if data.startswith(b"GIF8"):
+        return "image/gif"
+    if len(data) >= 12 and data[:4] == b"RIFF" and data[8:12] == b"WEBP":
+        return "image/webp"
+    return "image/jpeg"
+
+
+def _cover_bytes(track: Track) -> tuple[bytes, str] | None:
     if not track.cover_url:
         return None
     try:
         with urlopen(track.cover_url, timeout=10) as resp:
-            return resp.read()
+            data = resp.read()
     except OSError:
         return None  # cover art is nice-to-have
+    return (data, _sniff_cover(data))
 
 
-def _tag_mp3(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
+def _tag_mp3(
+    path: Path,
+    track: Track,
+    cover: bytes | None,
+    cover_mime: str | None,
+    lyrics_text: str | None,
+) -> None:
     tags = ID3()
     tags.add(TIT2(encoding=3, text=track.title))
     tags.add(TPE1(encoding=3, text=", ".join(track.artists)))
@@ -341,7 +363,7 @@ def _tag_mp3(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
         tags.add(
             APIC(
                 encoding=3,
-                mime="image/jpeg",
+                mime=cover_mime or "image/jpeg",
                 type=3,  # front cover
                 desc="Cover",
                 data=cover,
@@ -350,7 +372,13 @@ def _tag_mp3(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
     tags.save(path)
 
 
-def _tag_mp4(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
+def _tag_mp4(
+    path: Path,
+    track: Track,
+    cover: bytes | None,
+    cover_mime: str | None,
+    lyrics_text: str | None,
+) -> None:
     """iTunes-style atoms, for the m4a an "original" download usually is."""
     audio = MP4(path)
     if audio.tags is None:
@@ -366,12 +394,23 @@ def _tag_mp4(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
         tags["\xa9day"] = [track.release_date[:4]]
     if lyrics_text:
         tags["\xa9lyr"] = [lyrics_text]
-    if cover:
-        tags["covr"] = [MP4Cover(cover, imageformat=MP4Cover.FORMAT_JPEG)]
+    if cover and cover_mime in ("image/jpeg", "image/png"):
+        # MP4 cover atoms only carry JPEG or PNG; claiming JPEG for a WebP blob
+        # leaves players with art they cannot decode.
+        image_format = (
+            MP4Cover.FORMAT_PNG if cover_mime == "image/png" else MP4Cover.FORMAT_JPEG
+        )
+        tags["covr"] = [MP4Cover(cover, imageformat=image_format)]
     audio.save()
 
 
-def _tag_ogg(path: Path, track: Track, cover: bytes | None, lyrics_text: str | None) -> None:
+def _tag_ogg(
+    path: Path,
+    track: Track,
+    cover: bytes | None,
+    cover_mime: str | None,
+    lyrics_text: str | None,
+) -> None:
     """Vorbis comments — mutagen picks Opus vs Vorbis from the file itself."""
     audio = MutagenFile(path)
     if audio is None:
@@ -390,7 +429,7 @@ def _tag_ogg(path: Path, track: Track, cover: bytes | None, lyrics_text: str | N
         picture = Picture()
         picture.data = cover
         picture.type = 3  # front cover
-        picture.mime = "image/jpeg"
+        picture.mime = cover_mime or "image/jpeg"
         # Ogg carries art as a base64 FLAC picture block in a comment.
         audio["metadata_block_picture"] = [
             base64.b64encode(picture.write()).decode("ascii")
@@ -416,7 +455,9 @@ def embed_tags(path: Path, track: Track, lyrics_text: str | None = None) -> None
     """
     tagger = _TAGGERS.get(path.suffix.lower())
     if tagger:
-        tagger(path, track, _cover_bytes(track), lyrics_text)
+        art = _cover_bytes(track)
+        cover, cover_mime = art if art else (None, None)
+        tagger(path, track, cover, cover_mime, lyrics_text)
 
 
 def _write_lrc(audio: Path, synced: str) -> None:

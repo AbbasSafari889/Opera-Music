@@ -377,11 +377,12 @@ export function Settings() {
             <h2>Appearance</h2>
             <div className="setting-row">
               <label>Theme</label>
-              <div className="segmented">
+              <div className="segmented" role="group" aria-label="Theme">
                 {(["system", "light", "dark"] as const).map((m) => (
                   <button
                     key={m}
                     type="button"
+                    aria-pressed={themeMode === m}
                     className={themeMode === m ? "active" : ""}
                     onClick={() => {
                       setThemeMode(m);
@@ -426,6 +427,7 @@ export function Settings() {
               <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
                 <input
                   type="range"
+                  aria-label="Default volume"
                   min={0}
                   max={1}
                   step={0.01}
@@ -439,16 +441,29 @@ export function Settings() {
               </div>
             </div>
             <div className="setting-row">
-              <label>Shuffle</label>
-              <button type="button" className={`toggle ${settings.shuffle ? "on" : ""}`} onClick={() => saveSettings({ shuffle: settings.shuffle ? 0 : 1 })}>
+              <label htmlFor="shuffle-toggle">Shuffle</label>
+              <button
+                id="shuffle-toggle"
+                type="button"
+                role="switch"
+                aria-checked={!!settings.shuffle}
+                className={`toggle ${settings.shuffle ? "on" : ""}`}
+                onClick={() => saveSettings({ shuffle: settings.shuffle ? 0 : 1 })}
+              >
                 <span className="knob" />
               </button>
             </div>
             <div className="setting-row">
-              <label>Repeat mode</label>
-              <div className="segmented">
+              <label id="repeat-label">Repeat mode</label>
+              <div className="segmented" role="group" aria-labelledby="repeat-label">
                 {(["off", "all", "one"] as const).map((r) => (
-                  <button key={r} type="button" className={settings.repeatMode === r ? "active" : ""} onClick={() => saveSettings({ repeatMode: r })}>
+                  <button
+                    key={r}
+                    type="button"
+                    aria-pressed={settings.repeatMode === r}
+                    className={settings.repeatMode === r ? "active" : ""}
+                    onClick={() => saveSettings({ repeatMode: r })}
+                  >
                     {r.toUpperCase()}
                   </button>
                 ))}

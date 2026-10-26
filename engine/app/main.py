@@ -282,6 +282,38 @@ app = FastAPI(title="Unstream", version="0.0.1", lifespan=lifespan)
 
 _LOCAL_HOSTS = {"localhost", "127.0.0.1", "::1"}
 _LOCAL_SCHEMES = {"tauri", "app", "vscode-webview"}
+# Starlette's TestClient uses this host by default. It is a single-label name
+# nobody can own, so allowing it adds no rebinding target.
+_TEST_HOSTS = {"testserver"}
+
+
+def _host_of(value: str) -> str:
+    """Hostname from a Host / X-Forwarded-Host value (port and brackets gone)."""
+    if not value:
+        return ""
+    try:
+        return (urlparse(f"//{value}").hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def _extra_origin_hosts() -> set[str]:
+    hosts: set[str] = set()
+    for value in os.getenv("ALLOWED_ORIGINS", "").split(","):
+        value = value.strip()
+        if not value:
+            continue
+        try:
+            host = urlparse(value).hostname
+        except ValueError:
+            host = None
+        if host:
+            hosts.add(host.lower())
+    return hosts
+
+
+def _host_allowed(host: str) -> bool:
+    return host in _LOCAL_HOSTS or host in _TEST_HOSTS or host in _extra_origin_hosts()
 
 
 def _is_origin_allowed(origin: str, request: Request) -> bool:
@@ -301,8 +333,8 @@ def _is_origin_allowed(origin: str, request: Request) -> bool:
     if origin_host in _LOCAL_HOSTS or origin_host.endswith(".localhost"):
         return True
 
-    req_host = (request.headers.get("host") or "").split(":")[0].lower()
-    forwarded_host = (request.headers.get("x-forwarded-host") or "").split(":")[0].lower()
+    req_host = _host_of(request.headers.get("host") or "")
+    forwarded_host = _host_of(request.headers.get("x-forwarded-host") or "")
     if origin_host and (origin_host == req_host or origin_host == forwarded_host):
         return True
 
@@ -317,6 +349,11 @@ def _is_origin_allowed(origin: str, request: Request) -> bool:
 
 @app.middleware("http")
 async def origin_check_middleware(request: Request, call_next):
+    # The Host check is the one that stops DNS rebinding: after rebinding, the
+    # page's fetch is same-origin (no Origin header) and Host is the attacker's
+    # domain, which the origin comparison below would happily accept.
+    if not _host_allowed(_host_of(request.headers.get("host") or "")):
+        return Response(status_code=403, content="Forbidden host\n", media_type="text/plain")
     origin = request.headers.get("origin")
     if origin and not _is_origin_allowed(origin, request):
         return Response(status_code=403, content="Forbidden origin\n", media_type="text/plain")
@@ -1049,7 +1086,9 @@ def require_admin(request: Request) -> None:
         )
     header = request.headers.get("authorization", "")
     token = header[7:] if header[:7].lower() == "bearer " else ""
-    if not hmac.compare_digest(token, ADMIN_TOKEN):
+    # compare_digest refuses non-ASCII str with TypeError; a malformed header
+    # must be a 401, not a 500.
+    if not hmac.compare_digest(token.encode("utf-8"), ADMIN_TOKEN.encode("utf-8")):
         # Charged only on failure, so normal polling is never throttled.
         limits.enforce("admin", request)
         raise HTTPException(status_code=401, detail="Bad admin token")

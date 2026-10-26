@@ -1,9 +1,9 @@
 # Opera Music
 
-[![Version](https://img.shields.io/badge/Version-1.8.3-blue.svg)](#4--run--build-commands)
+[![Version](https://img.shields.io/badge/Version-1.8.4-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
-[![Test Suite](https://img.shields.io/badge/Tests-233%20Passing-brightgreen.svg)](#tests)
+[![Test Suite](https://img.shields.io/badge/Tests-460%20Passing-brightgreen.svg)](#tests)
 [![Author](https://img.shields.io/badge/Author-%E3%83%A8%E3%83%AB%E3%83%8C%E3%82%A4%7CYorunuito-blueviolet.svg)](#license)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Font License](https://img.shields.io/badge/Font%20License-OFL%201.1-lightgrey.svg)](web/public/fonts/LICENSE-FONTS.txt)
@@ -153,7 +153,7 @@ opera-music/
 ├── scripts/                  # build & test tooling
 │   ├── selfcheck.cjs         #   end-to-end suite against a throwaway data dir (npm test)
 │   ├── test_bug_hunt.cjs     #   the 93-check bug hunt: static proof + live HTTP sweep
-│   ├── test_fixes_sweep.cjs  #   the 32-check regression test for the 1.8.3 fix sweep
+│   ├── test_fixes_sweep.cjs  #   62-check regression test: 32 original + the 1.8.4 fixes
 │   ├── stage-server-deps.cjs #   prod dependency closure → server/dist/node_modules
 │   ├── stage-engine-runtime.cjs # bundled Python/ffmpeg/node + relocation smoke test
 │   ├── generate-icons.cjs    #   Icon/*.png → build/icon.ico
@@ -257,12 +257,12 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.3** are located in [`release/`](release/):
+Ready-to-run Windows x64 packages for **v1.8.4** are located in [`release/`](release/):
 
 | Package | Description |
 |---|---|
-| `Opera Music Setup 1.8.3.exe` | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
-| `Opera-Music-Portable-1.8.3.exe` | **Portable Executable:** Standalone single-file, zero installation required |
+| `Opera Music Setup 1.8.4.exe` | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
+| `Opera-Music-Portable-1.8.4.exe` | **Portable Executable:** Standalone single-file, zero installation required |
 
 ### Requirements
 
@@ -335,10 +335,11 @@ static** checks that pin the exact code shape of the UI/Electron fixes a headles
 cannot observe (CoverArt recovery, keyboard guards, tray lifecycle, toast layout,
 service worker, ARIA structure).
 
-The **1.8.3 regression sweep** checks all 32 structural and behavioral bug fixes:
+The **1.8.4 regression sweep** checks the 32 original structural/behavioral fixes
+plus all 20 fixes from the 1.8.4 audit:
 
 ```bash
-npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (32 checks)
+npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (62 checks)
 ```
 
 The engine ships with its own pytest suite:
@@ -716,6 +717,10 @@ indexes are created, and — because installing a new version must never cost th
 a **rolling `library.db.bak` snapshot is taken before the first schema upgrade** of a
 session (fresh databases and no-op boots skip it).
 
+**Updating is in-place.** 1.8.4 adds no table or column, so an existing 1.8.x
+`library.db` opens unchanged; the installer keeps the data folder chosen previously, and
+the pre-update snapshot still runs before any future column migration.
+
 **App-level metadata editing:** user edits (display title, artist, album) are written to our
 own `songs` table, **never back into the audio file**. Each edited field records an
 override (`title_override`, `artist_override`, `album_override`) and the rescan upsert
@@ -754,7 +759,7 @@ Base URL in development: `http://localhost:3001` (the Vite dev server proxies `/
 | `GET /api/songs` | List (`?search=&appFolderId=&favoriteOnly=&order=&limit=&offset=&count=1`) |
 | `GET/PATCH/DELETE /api/songs/:id` | Read / edit metadata + favorite + folder / remove (missing id → 404) |
 | `POST /api/songs/reorder` | Persist manual drag-and-drop order (`{ ids: [] }`) |
-| `POST /api/songs/by-ids` | Rehydrate a saved queue in id order (`{ ids: [] }`, max 5000) |
+| `POST /api/songs/by-ids` | Rehydrate a saved queue in id order (`{ ids: [] }`, max 20000) |
 | `POST /api/songs/:id/play` | Record a play (30 s de-dupe) — powers Recently / Top played |
 | `GET /api/audio/:id` | Stream audio with Range support |
 

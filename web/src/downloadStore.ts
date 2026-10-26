@@ -64,6 +64,13 @@ interface StoreState {
 
 const KEY = "opera-download";
 const POLL_MS = 700;
+/**
+ * A 700-track job is a normal ask here, and each poll returns every track.
+ * Polling that every 700 ms moves ~150 KB/s and re-renders 700 rows for no
+ * visible gain; bigger jobs get a slower clock.
+ */
+const BIG_JOB_TRACKS = 150;
+const BIG_JOB_POLL_MS = 2000;
 
 let state: StoreState = { active: null, preview: null, restoring: true };
 const listeners = new Set<() => void>();
@@ -152,6 +159,9 @@ function stopPoll(): void {
 
 function ensurePolling(): void {
   if (pollTimer || state.active?.status !== "fetching") return;
+  const active = state.active;
+  const tracks = active?.job?.total ?? active?.selected.length ?? 0;
+  const interval = tracks > BIG_JOB_TRACKS ? BIG_JOB_POLL_MS : POLL_MS;
   // Consecutive failures before pausing: one timed-out poll (engine busy,
   // thread hiccup) must not condemn a healthy job — only a job the engine has
   // genuinely forgotten gets the terminal treatment below.
@@ -201,7 +211,7 @@ function ensurePolling(): void {
         error: `Lost contact with the download engine — resume to retry. (${message})`,
       });
     }
-  }, POLL_MS);
+  }, interval);
 }
 
 function setPreview(patch: Partial<PreviewState>): void {
@@ -752,17 +762,13 @@ export function useDownloads(): StoreState {
 /** Derived progress for the sidebar badge / active panel. */
 export function downloadProgress(a: ActiveDownload | null): {
   total: number;
-  settled: number;
   done: number;
   percent: number;
 } {
-  if (!a?.job) return { total: a?.selected.length ?? 0, settled: 0, done: 0, percent: 0 };
+  if (!a?.job) return { total: a?.selected.length ?? 0, done: 0, percent: 0 };
   const total = a.job.total;
   const done = a.job.tracks.filter(
     (t) => t.status === "done" || a.savedIds.includes(t.id),
-  ).length;
-  const settled = a.job.tracks.filter((t) =>
-    ["done", "error", "cancelled"].includes(t.status),
   ).length;
   const percent =
     a.status === "finalizing"
@@ -779,5 +785,5 @@ export function downloadProgress(a: ActiveDownload | null): {
               100,
           )
         : 0;
-  return { total, settled, done, percent: Math.min(100, percent) };
+  return { total, done, percent: Math.min(100, percent) };
 }

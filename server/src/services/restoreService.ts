@@ -9,6 +9,16 @@ import { DATA, DOWNLOADS_DIR, isAudioFile } from "../config.js";
 import { closeDatabase, getDb, openDatabase } from "../db.js";
 import { canonicalPath, getScanStatus } from "./scannerService.js";
 import { getSettings, updateSettings } from "./settingsService.js";
+import {
+  beginRestore,
+  endRestore,
+  isFinalizeActive,
+  isRestoreActive,
+} from "./libraryExclusive.js";
+
+// Routes keep importing this from the restore service; the flag itself now
+// lives in libraryExclusive so finalize can guard against a restore too.
+export { isRestoreActive };
 
 // ESM has no __dirname (same pattern as config.ts).
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
@@ -146,9 +156,9 @@ function isInside(p: string, dir: string): boolean {
   return a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
 }
 
-/** Every audio file under `dir`, recursively (symlinks and dot-dirs skipped —
- *  same policy as the scanner). */
-function walkAudio(dir: string, out: string[], depth = 0): void {
+/** Every regular file under `dir`, recursively (symlinks and dot-dirs skipped —
+ *  same policy as the scanner). Audio and its sidecars are selected later. */
+function walkBackupFiles(dir: string, out: string[], depth = 0): void {
   if (depth > 16) return;
   let entries: fs.Dirent[];
   try {
@@ -181,8 +191,8 @@ function walkAudio(dir: string, out: string[], depth = 0): void {
       }
     }
     if (isDir) {
-      if (!entry.name.startsWith(".")) walkAudio(full, out, depth + 1);
-    } else if (isFile && isAudioFile(entry.name)) {
+      if (!entry.name.startsWith(".")) walkBackupFiles(full, out, depth + 1);
+    } else if (isFile) {
       out.push(full);
     }
   }
@@ -230,18 +240,7 @@ function freshProgress(scoped: boolean, folders: number): BackupProgress {
 
 let backupProgress: BackupProgress = { ...freshProgress(false, 0), active: false };
 
-/**
- * Single-flight for restore, mirroring the export's 409 guard. The swap
- * block deletes and recreates `library.db.before-restore` (the copy of the
- * user's ORIGINAL library) — a second concurrent restore would destroy that
- * restore point and interleave two swaps inside closeDatabase/openDatabase.
- */
-let restoreActive = false;
-
-/** True while a restore upload/swap is running — routes can refuse work. */
-export function isRestoreActive(): boolean {
-  return restoreActive;
-}
+// Single-flight for restore lives in libraryExclusive (shared with finalize).
 
 export function getBackupProgress(): BackupProgress {
   return backupProgress;
@@ -448,6 +447,13 @@ export interface BackupOptions {
  */
 export async function streamBackup(res: Response, opts: BackupOptions = {}): Promise<void> {
   const folderIds = opts.appFolderIds?.length ? [...new Set(opts.appFolderIds)] : undefined;
+  if (isRestoreActive()) {
+    // A restore closes and swaps the database; a VACUUM from this side would
+    // either fail or snapshot the wrong file.
+    throw Object.assign(new Error("A restore is in progress — try again when it finishes."), {
+      status: 409,
+    });
+  }
   if (backupProgress.active) {
     // Single-flight: a second click while one is streaming must not fork the
     // temp snapshots or interleave two zips into the status the UI is polling.
@@ -542,8 +548,17 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
       let n = 2;
       while (usedNames.has(as.toLowerCase())) as = `${base} (${n++})`;
       usedNames.add(as.toLowerCase());
-      const files: string[] = [];
-      walkAudio(root, files);
+      // Audio plus files sharing its stem (`.lrc` lyrics, `.jpg` art, …):
+      // a sidecar is part of what the song IS, and internal source folders
+      // already carried every file. Unrelated files stay out.
+      const all: string[] = [];
+      walkBackupFiles(root, all);
+      const audioStems = new Set(
+        all.filter((f) => isAudioFile(f)).map((f) => stemKey(fsKey(f))),
+      );
+      const files = all.filter(
+        (f) => isAudioFile(f) || audioStems.has(stemKey(fsKey(f))),
+      );
       // Sources can nest (a loose-file import registers its parent): the
       // narrower source archives its own files, so the wider walk must not
       // duplicate them into the zip under two prefixes.
@@ -551,8 +566,13 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
         canonSources.some((other) => other !== root && isInside(f, other)),
       );
       const own = ownedElsewhere.length ? files.filter((f) => !ownedElsewhere.includes(f)) : files;
-      // Scoped: only the songs that survived the snapshot trim follow outside.
-      const kept = scope ? own.filter((f) => scope.files.has(fsKey(f))) : own;
+      // Scoped: only the songs that survived the snapshot trim (and their
+      // sidecars — same stem) follow outside.
+      const kept = scope
+        ? own.filter(
+            (f) => scope.files.has(fsKey(f)) || scope.stems.has(stemKey(fsKey(f))),
+          )
+        : own;
       external.push({ from: root, as });
       externalFiles.push({ from: root, as, files: kept });
     }
@@ -1097,7 +1117,7 @@ async function receiveZip(req: Request): Promise<string> {
  * files beside the old database.
  */
 export async function receiveAndRestore(req: Request): Promise<RestoreSummary> {
-  if (restoreActive) {
+  if (isRestoreActive()) {
     // Refuse BEFORE consuming the body so the second upload is cheap.
     throw new RestoreError("A restore is already running.", 409);
   }
@@ -1106,11 +1126,20 @@ export async function receiveAndRestore(req: Request): Promise<RestoreSummary> {
   if (getScanStatus().scanning) {
     throw new RestoreError("A scan is running — wait for it to finish, then import again.", 409);
   }
-  restoreActive = true;
+  // A finalize moves a file into the library and writes its row. The client
+  // disables the buttons during a download, but the API (and a second tab)
+  // must not be able to interleave it with the swap.
+  if (isFinalizeActive()) {
+    throw new RestoreError(
+      "A download is being saved — wait for it to finish, then import again.",
+      409,
+    );
+  }
+  beginRestore();
   try {
     return await receiveAndRestoreLocked(req);
   } finally {
-    restoreActive = false;
+    endRestore();
   }
 }
 

@@ -1,7 +1,6 @@
 import { Router, type Request, type Response } from "express";
 import { handle, streamFile } from "./helpers.js";
 import { contentTypeFor } from "../services/metadataService.js";
-import { ScanInProgressError } from "../services/scannerService.js";
 import { DownloadError, discardJob, finalizeDownload, stagedFile } from "../services/downloadService.js";
 import {
   cancelJob,
@@ -37,10 +36,6 @@ function forward(res: Response, err: unknown): boolean {
   }
   if (err instanceof DownloadError) {
     res.status(400).json({ error: err.message });
-    return true;
-  }
-  if (err instanceof ScanInProgressError) {
-    res.status(409).json({ error: err.message, scanning: true });
     return true;
   }
   return false;

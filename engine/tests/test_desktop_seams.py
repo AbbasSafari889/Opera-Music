@@ -47,6 +47,31 @@ def test_origin_middleware_allows_local_and_rejects_foreign():
     assert "Forbidden origin" in res.text
 
 
+def test_foreign_host_is_rejected():
+    """DNS rebinding makes a fetch same-origin (no Origin header) and leaves
+    the attacker's domain in Host; the Host allowlist is the only gate."""
+    client = TestClient(main.app)
+    assert client.get("/health").status_code == 200
+    res = client.get("/health", headers={"host": "evil.example"})
+    assert res.status_code == 403
+    assert "Forbidden host" in res.text
+
+
+def test_admin_non_ascii_token_is_401_not_500(monkeypatch):
+    """Starlette decodes header bytes as latin-1, so a real client can hand the
+    comparison a non-ASCII str. compare_digest used to raise TypeError → 500."""
+    from fastapi import HTTPException
+
+    monkeypatch.setattr(main, "ADMIN_TOKEN", "secret")
+    request = type("FakeRequest", (), {"headers": {"authorization": "Bearer é"}, "client": None})()
+    try:
+        main.require_admin(request)
+    except HTTPException as exc:
+        assert exc.status_code == 401
+    else:
+        raise AssertionError("a non-ASCII token was accepted")
+
+
 def test_config_js_endpoint():
     client = TestClient(main.app)
     res = client.get("/config.js")

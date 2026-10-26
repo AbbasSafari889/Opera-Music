@@ -19,6 +19,7 @@ import {
 } from "../components/icons";
 import { useApp } from "../state/AppContext";
 import { usePaginatedSongs } from "../hooks/usePaginatedSongs";
+import { useReducedMotion } from "../hooks/useReducedMotion";
 import { toast } from "../toast";
 import { EmptyState, ErrorState, SkeletonRows } from "../components/States";
 
@@ -31,6 +32,9 @@ type View =
 function CollageCover({ songs, size = 160 }: { songs: Song[]; size?: number }) {
   const picks = songs.slice(0, 4);
   const cell = size / 2;
+  // Up to four looping MP4s per card is a lot of motion and decoding; honour
+  // the same preference CoverArt does and sit on the first frame.
+  const reduced = useReducedMotion();
   // Re-render trigger only: the actual key comes from coverVersion(url), so a
   // cover replaced elsewhere doesn't invalidate this cell's URL.
   const [, setTick] = useState(0);
@@ -60,10 +64,11 @@ function CollageCover({ songs, size = 160 }: { songs: Song[]; size?: number }) {
               <video
                 className="collage-img"
                 src={`${coverUrl(s.id)}?v=${rev}`}
-                autoPlay
+                autoPlay={!reduced}
                 muted
-                loop
+                loop={!reduced}
                 playsInline
+                preload={reduced ? "metadata" : "auto"}
                 onError={(e) => ((e.target as HTMLVideoElement).style.opacity = "0")}
               />
             ) : (
@@ -198,7 +203,17 @@ export function Folders() {
     initialLoaded,
     error,
     loadMore,
+    loadAll,
   } = usePaginatedSongs(folderQuery, view.kind === "grid" ? "grid" : resetKey, 300);
+
+  const playAll = async () => {
+    try {
+      const all = await loadAll();
+      if (all.length) playQueue(all, 0);
+    } catch (e) {
+      toast(`Could not start playback: ${e instanceof Error ? e.message : String(e)}`, "error");
+    }
+  };
 
   // Only trust the breadcrumb when it belongs to the OPEN folder: `path` is
   // fetched async, so right after navigating A→B (or when the fetch fails)
@@ -515,8 +530,8 @@ export function Folders() {
               <button
                 type="button"
                 className="play-round small"
-                disabled={songs.length === 0}
-                onClick={() => songs.length && playQueue(songs, 0)}
+                disabled={total === 0}
+                onClick={() => void playAll()}
                 title="Play"
                 aria-label="Play"
               >

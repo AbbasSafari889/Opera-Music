@@ -11,6 +11,7 @@ import {
 } from "./libraryService.js";
 import type { SongPatch } from "./libraryService.js";
 import { canonicalPath, importSingleFile } from "./scannerService.js";
+import { beginFinalize, endFinalize, isRestoreActive } from "./libraryExclusive.js";
 import { cancelJob, getJob, getTrackPath } from "./unstreamService.js";
 
 /** The app folder finished downloads land in (created on first download). */
@@ -69,9 +70,17 @@ export async function stagedFile(jobId: string, trackId: string): Promise<string
   return abs;
 }
 
-/** Mirror of unstream's safe_filename: one component, no path separators. */
+/**
+ * Mirror of unstream's safe_filename: one component, no path separators.
+ *
+ * Capped at 120 code points (not UTF-16 units, so an emoji is never split).
+ * Both title and artist may be 300 characters, and Windows refuses a filename
+ * segment over 255 — the rename used to fail as a generic 500 after the
+ * download had already been staged.
+ */
 function safeName(name: string): string {
-  return name.replace(/[\\/:*?"<>|]/g, "_").trim().replace(/[. ]+$/, "") || "track";
+  const clean = name.replace(/[\\/:*?"<>|]/g, "_").trim();
+  return [...clean].slice(0, 120).join("").replace(/[. ]+$/, "") || "track";
 }
 
 async function move(src: string, dest: string): Promise<void> {
@@ -141,10 +150,39 @@ export async function finalizeDownload(
   artist: string,
   folderId?: number,
 ): Promise<FinalizeResult> {
+  // A restore closes and swaps the database; importing a row into that window
+  // leaves a moved file with no entry (or an error after the move).
+  if (isRestoreActive()) {
+    throw new DownloadError("A restore is in progress — try again when it finishes.");
+  }
+  beginFinalize();
+  try {
+    return await finalizeDownloadUnlocked(jobId, trackId, title, artist, folderId);
+  } finally {
+    endFinalize();
+  }
+}
+
+async function finalizeDownloadUnlocked(
+  jobId: string,
+  trackId: string,
+  title: string,
+  artist: string,
+  folderId?: number,
+): Promise<FinalizeResult> {
   const src = await stagedFile(jobId, trackId);
   const ext = path.extname(src).toLowerCase();
   if (!(AUDIO_EXTENSIONS as readonly string[]).includes(ext)) {
     throw new DownloadError(`Unsupported audio format: ${ext || "(none)"}`);
+  }
+
+  // Validate the destination BEFORE the file leaves staging. It used to be
+  // checked only after the move + import, so a folder deleted mid-download
+  // left the song in the library while the client was told the save failed
+  // (and a retry could no longer find the staged file).
+  const presetFolder = folderId === undefined ? null : getAppFolder(folderId);
+  if (folderId !== undefined && !presetFolder) {
+    throw new DownloadError("That folder no longer exists.");
   }
 
   fs.mkdirSync(DOWNLOADS_DIR, { recursive: true });
@@ -183,16 +221,10 @@ export async function finalizeDownload(
 
   // A collection download names its own folder (created by the client before
   // the first finalize); a single song lands in the default Downloads folder.
-  let target: { id: number };
-  if (folderId !== undefined) {
-    const existing = getAppFolder(folderId);
-    if (!existing) throw new DownloadError("That folder no longer exists.");
-    target = existing;
-  } else {
-    target =
-      listAppFolders().find((f) => f.parentId === null && f.name === DOWNLOADS_FOLDER_NAME) ??
-      createAppFolder(DOWNLOADS_FOLDER_NAME);
-  }
+  const target =
+    presetFolder ??
+    listAppFolders().find((f) => f.parentId === null && f.name === DOWNLOADS_FOLDER_NAME) ??
+    createAppFolder(DOWNLOADS_FOLDER_NAME);
   if (song.appFolderId !== target.id) moveSongToFolder(song.id, target.id);
 
   return { songId: song.id, folderId: target.id };

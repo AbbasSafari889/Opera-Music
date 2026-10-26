@@ -343,8 +343,11 @@ in each row.
 
 - **Cross-origin guard.** A request carrying an `Origin` that is neither absent, loopback, a
   local scheme (`tauri:`, `app:`), nor the request's own host is rejected with 403 before any
-  handler runs. CORS additionally only allows the dev/loopback origins. This exists because a
-  loopback server is reachable by any page in the user's browser.
+  handler runs. The `Host` header is checked first against the loopback set (plus
+  `ALLOWED_ORIGINS` hosts and the test client's `testserver`): that is what stops DNS
+  rebinding, where the fetch is same-origin and carries no `Origin` at all. CORS additionally
+  only allows the dev/loopback origins. This exists because a loopback server is reachable by
+  any page in the user's browser.
 - **The job id is the capability.** Job/track routes are unauthenticated on purpose: ids are
   unguessable and holding one is the whole authorization model. Keep it that way if you add
   routes.

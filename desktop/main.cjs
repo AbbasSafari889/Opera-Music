@@ -294,7 +294,13 @@ function openWindow(port) {
   if (st && st.maximized) mainWindow.maximize();
 
   mainWindow.loadURL(url);
-  mainWindow.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  // The app has no in-window browser; external links (e.g. "Open link" on the
+  // Download page) belong in the user's browser. Denying every window made
+  // those anchors silently dead.
+  mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
+    if (/^https?:\/\//i.test(target)) void shell.openExternal(target);
+    return { action: "deny" };
+  });
 
   // Track geometry so the next launch reopens exactly here.
   ["resize", "move", "maximize", "unmaximize"].forEach((ev) =>

@@ -52,6 +52,7 @@ export function AppHeader() {
         <input
           ref={inputRef}
           type="text"
+          aria-label="Search"
           placeholder="What do you want to listen to?"
           value={search}
           onChange={(e) => onInput(e.target.value)}

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { coverVersion, onCovers, onSongs } from "../live";
+import { useReducedMotion } from "../hooks/useReducedMotion";
 
 /**
  * Default placeholder shown when a song/folder has no cover art.
@@ -38,21 +39,6 @@ export function DefaultCover({ size = 96, className = "" }: { size?: number; cla
       <circle cx="60" cy="61" r="10" fill="#f5f5f5" />
     </svg>
   );
-}
-
-/** Live `prefers-reduced-motion` flag — an animated cover is still motion. */
-function useReducedMotion(): boolean {
-  const [reduced, setReduced] = useState(
-    () => typeof matchMedia === "function" && matchMedia("(prefers-reduced-motion: reduce)").matches,
-  );
-  useEffect(() => {
-    if (typeof matchMedia !== "function") return;
-    const mq = matchMedia("(prefers-reduced-motion: reduce)");
-    const onChange = () => setReduced(mq.matches);
-    mq.addEventListener("change", onChange);
-    return () => mq.removeEventListener("change", onChange);
-  }, []);
-  return reduced;
 }
 
 interface CoverArtProps {

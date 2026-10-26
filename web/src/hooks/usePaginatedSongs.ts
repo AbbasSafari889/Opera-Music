@@ -25,6 +25,9 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
   const offsetRef = useRef(0);
   const queryRef = useRef(query);
   queryRef.current = query;
+  // Latest rows for loadAll(); a ref avoids re-creating it on every page load.
+  const songsRef = useRef<Song[]>([]);
+  songsRef.current = songs;
 
   // Monotonic sequence: bumped on every reset so stale responses are dropped.
   const seqRef = useRef(0);
@@ -142,5 +145,35 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
     load(false);
   }, [loading, error, total, load]);
 
-  return { songs, setSongs, total, setTotal, loading, initialLoaded, error, reload, loadMore };
+  /**
+   * Every row matching the current filters.
+   *
+   * "Play" used to queue only the rows scrolled into existence (400 of a
+   * 5,000-song library), so playback stopped partway through the list.
+   * One request for the remaining rows keeps the button honest.
+   */
+  const loadAll = useCallback(async (): Promise<Song[]> => {
+    const loaded = offsetRef.current;
+    const wanted = Math.max(total, loaded);
+    if (wanted <= loaded) return songsRef.current;
+    const { songs: all } = await api.listSongs({
+      ...queryRef.current,
+      limit: wanted,
+      count: false,
+    });
+    return all;
+  }, [total]);
+
+  return {
+    songs,
+    setSongs,
+    total,
+    setTotal,
+    loading,
+    initialLoaded,
+    error,
+    reload,
+    loadMore,
+    loadAll,
+  };
 }

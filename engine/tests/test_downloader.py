@@ -18,6 +18,20 @@ FFMPEG = shutil.which("ffmpeg")
 FFPROBE = shutil.which("ffprobe")
 
 
+def test_safe_filename_is_capped_for_windows():
+    """A 300-char title plus a 300-char artist used to exceed the OS limit and
+    fail the download with an opaque filesystem error."""
+    out = downloader.safe_filename("A" * 300 + " - " + "T" * 300)
+    assert 0 < len(out) <= 120
+
+
+def test_cover_mime_is_sniffed_from_bytes():
+    assert downloader._sniff_cover(b"\x89PNG\r\n\x1a\nrest") == "image/png"
+    assert downloader._sniff_cover(b"GIF89a....") == "image/gif"
+    assert downloader._sniff_cover(b"RIFF\x00\x00\x00\x00WEBPVP8 ") == "image/webp"
+    assert downloader._sniff_cover(b"\xff\xd8\xff\xe0jpeg") == "image/jpeg"
+
+
 def _ffmpeg(args: list[str], out: str) -> None:
     subprocess.run(
         [FFMPEG, "-y", *args, out], check=True, capture_output=True, timeout=120

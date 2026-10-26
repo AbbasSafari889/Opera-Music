@@ -3,14 +3,31 @@ import { useApp } from "../state/AppContext";
 import { usePaginatedSongs } from "../hooks/usePaginatedSongs";
 import { SongList } from "../components/SongList";
 import { ErrorState, SkeletonRows } from "../components/States";
+import { toast } from "../toast";
 
 export function Favorites() {
   const { playQueue } = useApp();
   const query = useMemo(() => ({ favoriteOnly: true }), []);
-  const { songs, setSongs, total, setTotal, loading, initialLoaded, error, loadMore } = usePaginatedSongs(
-    query,
-    "favorites",
-  );
+  const {
+    songs,
+    setSongs,
+    total,
+    setTotal,
+    loading,
+    initialLoaded,
+    error,
+    loadMore,
+    loadAll,
+  } = usePaginatedSongs(query, "favorites");
+
+  const playAll = async () => {
+    try {
+      const all = await loadAll();
+      if (all.length) playQueue(all, 0);
+    } catch (e) {
+      toast(`Could not start playback: ${e instanceof Error ? e.message : String(e)}`, "error");
+    }
+  };
 
   return (
     <div className="page">
@@ -20,8 +37,8 @@ export function Favorites() {
           <button
             type="button"
             className="btn primary"
-            disabled={songs.length === 0}
-            onClick={() => songs.length && playQueue(songs, 0)}
+            disabled={total === 0}
+            onClick={() => void playAll()}
           >
             Play
           </button>

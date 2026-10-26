@@ -249,9 +249,11 @@ function startStubEngine() {
   const staged1 = path.join(staging, "stub song.wav");
   const staged2 = path.join(staging, "stub song copy.wav");
   const staged3 = path.join(staging, "stub song unique.wav");
+  const stagedLong = path.join(staging, "stub song long.wav");
   writeWav(staged1, 0.5, 550, 0);
   fs.copyFileSync(staged1, staged2);
   writeWav(staged3, 0.5, 700, 0);
+  writeWav(stagedLong, 0.5, 780, 0);
   const outside = path.join(musicDir, "one.wav");
   // A job's staging folder (what discard removes — must live INSIDE staging).
   const jobDir = path.join(staging, "jobstub");
@@ -263,6 +265,7 @@ function startStubEngine() {
     stubvid124: staged2,
     stubvid125: outside,
     stubvid126: staged3,
+    stubvid127: stagedLong,
   };
   const collection = {
     kind: "track",
@@ -387,6 +390,27 @@ async function j(base, p, init) {
   return { status: res.status, body, res };
 }
 
+/** Raw GET so a forged Host header can be sent (fetch is not guaranteed to). */
+function statusWithHost(base, pathName, host) {
+  return new Promise((resolve, reject) => {
+    const u = new URL(base + pathName);
+    const req = http.request(
+      {
+        hostname: u.hostname,
+        port: u.port,
+        path: u.pathname + u.search,
+        headers: { Host: host },
+      },
+      (res) => {
+        res.resume();
+        res.on("end", () => resolve(res.statusCode));
+      },
+    );
+    req.on("error", reject);
+    req.end();
+  });
+}
+
 async function main() {
   const stub = await startStubEngine();
   STUB_URL = stub.url;
@@ -420,6 +444,12 @@ async function main() {
     await expect("unknown /api route is JSON 404", async () => {
       const r = await j(base, "/api/nope");
       assert.equal(r.status, 404);
+    });
+
+    await expect("a forged Host header is refused (DNS-rebinding guard)", async () => {
+      assert.equal(await statusWithHost(base, "/api/health", "evil.example"), 403);
+      // The real loopback host still works.
+      assert.equal(await statusWithHost(base, "/api/health", `127.0.0.1:${new URL(base).port}`), 200);
     });
 
     // ---- update safety: old database → backup → migrate → data intact ----
@@ -524,6 +554,43 @@ async function main() {
         body: JSON.stringify({ path: path.parse(musicDir).root }),
       });
       assert.equal(r.status, 400, `got ${r.status} — drive root was not refused`);
+    });
+
+    await expect("scanning the user home folder is a 400, not a 500", async () => {
+      const r = await j(base, "/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: os.homedir() }),
+      });
+      assert.equal(r.status, 400, `got ${r.status}`);
+      assert.match(r.body?.error || "", /home folder/);
+    });
+
+    await expect("the same folder spelled differently reuses one source row", async () => {
+      const caseDir = path.join(tmp, "CaseFolder");
+      fs.mkdirSync(caseDir, { recursive: true });
+      writeWav(path.join(caseDir, "case.wav"), 0.4, 400, 0);
+      const first = await j(base, "/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: caseDir }),
+      });
+      assert.equal(first.status, 200, JSON.stringify(first.body));
+      const alt = process.platform === "win32" ? caseDir.toUpperCase() : caseDir;
+      const second = await j(base, "/api/scan", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ path: alt }),
+      });
+      assert.equal(second.status, 200, JSON.stringify(second.body));
+      const folders = (await j(base, "/api/scan/folders")).body.folders.filter(
+        (f) => f.path.toLowerCase() === caseDir.toLowerCase(),
+      );
+      assert.equal(folders.length, 1, `duplicate source rows: ${JSON.stringify(folders)}`);
+      // Cleanup: later sections assume the original three songs and sources.
+      const caseSong = (await j(base, "/api/songs?search=case.wav&count=1")).body.songs[0];
+      if (caseSong) await j(base, `/api/songs/${caseSong.id}`, { method: "DELETE" });
+      if (folders[0]) await j(base, `/api/scan/folders/${folders[0].id}`, { method: "DELETE" });
     });
 
     // ---- songs listing: pagination / search / filters ----
@@ -850,6 +917,16 @@ async function main() {
         body: JSON.stringify({ ids: ["x"] }),
       });
       assert.equal(r.status, 400);
+    });
+
+    await expect("reorder rejects more than 20,000 ids with 400 (not a SQL 500)", async () => {
+      const ids = Array.from({ length: 20_001 }, (_, i) => i + 1);
+      const r = await j(base, "/api/songs/reorder", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ids }),
+      });
+      assert.equal(r.status, 400, `got ${r.status}`);
     });
 
     await expect("reorder rejects unknown ids and cross-folder id lists", async () => {
@@ -1542,6 +1619,21 @@ async function main() {
       assert.equal(r.status, 400);
     });
 
+    await expect("finalize caps an overlong filename and still saves the song", async () => {
+      const r = await dlPost("/api/download/finalize", {
+        jobId: "stubjob000001",
+        trackId: "stubvid127",
+        title: "T".repeat(300),
+        artist: "A".repeat(300),
+      });
+      assert.equal(r.status, 200, JSON.stringify(r.body));
+      assert.ok(r.body.songId);
+      const s = await j(base, `/api/songs/${r.body.songId}`);
+      assert.equal(s.body.song.displayTitle.length, 300);
+      const baseName = s.body.song.filePath.split(/[\\/]/).pop();
+      assert.ok(baseName.length <= 135, `filename was ${baseName.length} chars`);
+    });
+
     // --- 10. collection downloads: own folder, pause/resume, discard -------
 
     await expect("finalize honors an explicit folderId (albums/playlists)", async () => {
@@ -1691,6 +1783,8 @@ async function main() {
       const extDir = path.join(tmp, "NetMeli-ext");
       fs.mkdirSync(extDir, { recursive: true });
       writeWav(path.join(extDir, "Outside Song.wav"), 0.4, 515, 0);
+      // A sidecar belongs to the song and must travel with it in the backup.
+      fs.writeFileSync(path.join(extDir, "Outside Song.lrc"), "[00:01.00] hello\n");
       const scan = await j(base, "/api/scan", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1725,6 +1819,8 @@ async function main() {
       // 5. the song now lives under <dataDir>/<folder-name>/
       const moved = path.join(dataDir, "NetMeli-ext", "Outside Song.wav");
       assert.ok(fs.existsSync(moved), `file not relocated: ${moved}`);
+      const movedLrc = path.join(dataDir, "NetMeli-ext", "Outside Song.lrc");
+      assert.ok(fs.existsSync(movedLrc), `lyrics sidecar not carried: ${movedLrc}`);
       const after = await j(base, "/api/songs?count=1");
       assert.equal(after.body.total, before.body.total, "song count changed across restore");
       const songs = await j(base, `/api/songs?search=${encodeURIComponent("Outside Song")}`);

@@ -112,6 +112,12 @@ export function Downloads() {
     setDur(0);
   }, []);
 
+  // A preview is a second <audio>; starting the main player must not leave it
+  // playing underneath (the reverse is handled by the preview's onPlay).
+  useEffect(() => player.subscribe((e) => {
+    if (e.type === "play") stopAudio();
+  }), [stopAudio]);
+
   const setAudioEl = useCallback(
     (el: HTMLAudioElement | null) => {
       audioRef.current = el;
