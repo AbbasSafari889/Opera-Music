@@ -13,13 +13,18 @@ const VERSION = require(path.join(__dirname, "..", "package.json")).version;
 
 const root = path.resolve(__dirname, "..", "..");
 
+// electron-builder's context.arch is the numeric Arch enum (ia32=0, x64=1,
+// armv7l=2, arm64=3, universal=4) — comparing it to the string "x64" never
+// matched and silently skipped the embed on every build.
+const ARCH_NAME = { 0: "ia32", 1: "x64", 2: "armv7l", 3: "arm64", 4: "universal" };
+
 function rceditBin(contextArch) {
   // rcedit 5.x ships only rcedit-x64.exe (plus a JS launcher); inventing
   // rcedit-arm64.exe threw ENOENT and failed the whole pack on non-x64
   // hosts. The TARGET binary decides: an x64 exe is edited with the x64
   // tool regardless of the host, and any other target arch skips the embed
   // with a loud warning instead of breaking the build.
-  if (contextArch !== "x64") return null;
+  if (ARCH_NAME[contextArch] !== "x64") return null;
   return path.join(root, "node_modules", "rcedit", "bin", "rcedit-x64.exe");
 }
 
@@ -34,7 +39,7 @@ exports.default = async function afterPack(context) {
   const bin = rceditBin(arch);
   if (!bin) {
     console.warn(
-      `[after-pack] rcedit supports x64 targets only — skipping icon/metadata embed for ${arch}`,
+      `[after-pack] rcedit supports x64 targets only — skipping icon/metadata embed for ${ARCH_NAME[arch] ?? arch}`,
     );
     return;
   }
