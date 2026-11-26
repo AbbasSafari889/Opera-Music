@@ -241,6 +241,16 @@ def player_clients() -> list[str]:
     return [c for c in clients if c]
 
 
+# yt-dlp's signed-in defaults route YouTube through the `tv_downgraded`
+# player client, which broke in August 2026 with
+# "The page needs to be reloaded" on every extraction (yt-dlp #17389; fixed
+# for good in later releases, but that release has to actually be installed).
+# Whenever cookies are in play and the operator has not named clients, drop
+# that one client from the default set — every other signed-in client keeps
+# working, and a non-cookie extraction never selected it anyway.
+_EXCLUDE_WITH_COOKIES = ["default,-tv_downgraded"]
+
+
 def is_desktop() -> bool:
     return os.getenv("UNSTREAM_DESKTOP", "").lower() in ("1", "true", "yes")
 
@@ -276,6 +286,11 @@ def base_opts(**extra) -> dict:
     clients = player_clients()
     if clients:
         args["youtube"] = {**dict(args.get("youtube") or {}), "player_client": clients}
+    elif browser and browser_cookie_status(browser)["ok"]:
+        args["youtube"] = {
+            **dict(args.get("youtube") or {}),
+            "player_client": _EXCLUDE_WITH_COOKIES,
+        }
     if args:
         opts["extractor_args"] = args
     return opts

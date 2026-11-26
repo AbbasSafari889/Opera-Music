@@ -1,6 +1,6 @@
 # Opera Music
 
-[![Version](https://img.shields.io/badge/Version-1.8.6-blue.svg)](#4--run--build-commands)
+[![Version](https://img.shields.io/badge/Version-1.8.7-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
 [![Test Suite](https://img.shields.io/badge/Tests-464%20Passing-brightgreen.svg)](#tests)
@@ -257,14 +257,14 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.6** are on the
+Ready-to-run Windows x64 packages for **v1.8.7** are on the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
 (building locally writes the same two files to `release/`):
 
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.8.6.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.6/Opera-Music-Setup-1.8.6.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
-| [`Opera-Music-Portable-1.8.6.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.6/Opera-Music-Portable-1.8.6.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
+| [`Opera-Music-Setup-1.8.7.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.7/Opera-Music-Setup-1.8.7.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
+| [`Opera-Music-Portable-1.8.7.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.7/Opera-Music-Portable-1.8.7.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
 
 ### Requirements
 
@@ -920,6 +920,7 @@ preserved while unedited songs keep tracking their tags.
 | A song's title/artist keeps reverting after a scan | Edits made **in the app** are stored as overrides and always win over the file's tags. If a title still reverts, that row has no override yet — open *Edit…* and save it once. |
 | Cover does not change after replacing art in the file | Only if you set that cover by hand (`cover_modified = 1`): user-set art is deliberately never overwritten by rescans. Use **Change cover** in the edit modal to pick the new art. |
 | Downloads fail with *"sign in to confirm you're not a bot"* | YouTube bot-check. The engine reads cookies from the browser named by `OPERA_YTDLP_COOKIES` (default `firefox`) — point it at a browser signed into YouTube. The installed app bundles everything else. |
+| Downloads fail with *"The page needs to be reloaded"* | A broken yt-dlp/YouTube interaction (yt-dlp #17389): with cookies active, the `tv_downgraded` player client fails. Fixed by the bundled yt-dlp 2026.11.23 and by the engine dropping that client from the signed-in defaults — update to 1.8.7+. A custom client list (`YTDLP_PLAYER_CLIENTS`) always wins over the fix. |
 | Downloads page says the engine is unavailable (repo checkout) | The engine needs **Python ≥ 3.12 + uv + ffmpeg + node** on PATH; the first run builds `engine/.venv` with `uv sync`. The installed app instead copies its bundled runtime (no Python/uv/network needed). |
 | *"The download engine restarted, so this download session is gone"* | The engine is in-memory; a restart loses job state. Songs already finalized are untouched — start the download again. |
 | Port already in use | `OPERA_PORT=3456 npm start` (the desktop shell always picks a free port itself). |
