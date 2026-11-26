@@ -33,6 +33,11 @@ function paint(theme: ResolvedTheme): void {
   if (meta) meta.setAttribute("content", theme === "light" ? "#ffffff" : "#0a0a0a");
 }
 
+// One timer for the whole module: two rapid mode switches each scheduled
+// their own removal, and the first timeout stripped the class while the
+// second crossfade was still mid-flight (snapping instead of fading).
+let animatingTimer: number | null = null;
+
 export function setMode(mode: ThemeMode): void {
   try {
     localStorage.setItem(KEY, mode);
@@ -43,7 +48,11 @@ export function setMode(mode: ThemeMode): void {
   document.documentElement.classList.add("theme-animating");
   // Matches --dur-fast (150ms) + a small buffer; kept as short as possible
   // because the blanket transition sits on top of every other one meanwhile.
-  window.setTimeout(() => document.documentElement.classList.remove("theme-animating"), 170);
+  if (animatingTimer !== null) window.clearTimeout(animatingTimer);
+  animatingTimer = window.setTimeout(() => {
+    animatingTimer = null;
+    document.documentElement.classList.remove("theme-animating");
+  }, 170);
   paint(resolve(mode));
 }
 

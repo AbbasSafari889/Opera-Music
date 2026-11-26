@@ -90,7 +90,14 @@ async function move(src: string, dest: string): Promise<void> {
     // Different volume (staging on another drive) — copy, then drop the source.
     if ((err as NodeJS.ErrnoException).code === "EXDEV") {
       await fs.promises.copyFile(src, dest);
-      await fs.promises.unlink(src);
+      try {
+        await fs.promises.unlink(src);
+      } catch {
+        // The copy already succeeded; a source locked by an AV scanner must
+        // not fail the move. placeUnique's retry loop used to classify the
+        // EPERM as "destination exists" and copy the SAME file again — up to
+        // 100 duplicates per finalize. Staging is swept by the engine's TTL.
+      }
       return;
     }
     throw err;
@@ -221,13 +228,32 @@ async function finalizeDownloadUnlocked(
 
   // A collection download names its own folder (created by the client before
   // the first finalize); a single song lands in the default Downloads folder.
-  const target =
-    presetFolder ??
-    listAppFolders().find((f) => f.parentId === null && f.name === DOWNLOADS_FOLDER_NAME) ??
-    createAppFolder(DOWNLOADS_FOLDER_NAME);
-  if (song.appFolderId !== target.id) moveSongToFolder(song.id, target.id);
+  // The folder can be deleted during the two awaits above (place + import):
+  // the FK write then surfaced as a raw 500 even though the import itself
+  // succeeded. Fall back to the default Downloads folder instead.
+  let target = presetFolder;
+  if (!target) {
+    target =
+      listAppFolders().find((f) => f.parentId === null && f.name === DOWNLOADS_FOLDER_NAME) ??
+      createAppFolder(DOWNLOADS_FOLDER_NAME);
+  }
+  try {
+    if (song.appFolderId !== target.id) moveSongToFolder(song.id, target.id);
+  } catch {
+    // The named folder vanished mid-import — the song stays unorganized
+    // rather than failing a download that is already in the library.
+    try {
+      const fallback =
+        listAppFolders().find((f) => f.parentId === null && f.name === DOWNLOADS_FOLDER_NAME) ??
+        createAppFolder(DOWNLOADS_FOLDER_NAME);
+      if (song.appFolderId !== fallback.id) moveSongToFolder(song.id, fallback.id);
+      target = fallback;
+    } catch {
+      target = undefined;
+    }
+  }
 
-  return { songId: song.id, folderId: target.id };
+  return { songId: song.id, folderId: target?.id };
 }
 
 /**

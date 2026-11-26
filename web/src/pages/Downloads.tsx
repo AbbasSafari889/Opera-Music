@@ -213,6 +213,20 @@ export function Downloads() {
     setResolving(true);
     setError(null);
     void downloads.discardPreview();
+    // A new draft must not inherit the previous draft's picks: the cover
+    // chosen for an earlier single song (or its folder cover) used to ride
+    // into the NEXT resolve and be uploaded onto every track of the new
+    // collection.
+    if (coverUrlRef.current) URL.revokeObjectURL(coverUrlRef.current);
+    if (folderCoverUrlRef.current) URL.revokeObjectURL(folderCoverUrlRef.current);
+    coverUrlRef.current = null;
+    folderCoverUrlRef.current = null;
+    setCoverFile(null);
+    setCoverUrl(null);
+    setFolderCoverFile(null);
+    setFolderCoverUrl(null);
+    setTitle("");
+    setArtist("");
     try {
       const c = await api.dlResolve(link);
       setCollection(c);

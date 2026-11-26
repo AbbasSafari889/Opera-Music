@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import path from "node:path";
 import { DATA } from "./config.js";
 
 /**
@@ -32,6 +33,8 @@ export async function openDatabase(): Promise<OperaDatabase> {
   fs.mkdirSync(DATA.dir, { recursive: true });
   fs.mkdirSync(DATA.coversDir, { recursive: true });
 
+  sweepStaleTempFiles();
+
   db = await createDatabase(DATA.dbPath);
 
   // Keep the app snappy: WAL is better for the frequent writes of scanning.
@@ -56,6 +59,33 @@ export async function openDatabase(): Promise<OperaDatabase> {
 
   migrate(db);
   return db;
+}
+
+/**
+ * Delete leftover export/restore temp files older than a day. An aborted
+ * backup or restore normally cleans up after itself, but a Windows EBUSY (the
+ * snapshot db still held by the archiver) or a hard crash can leave a
+ * multi-GB `.export-*.db` / `.restore-*.zip` behind — one per attempt, with
+ * no other sweeper. Boot time is the one moment nothing else holds them.
+ */
+function sweepStaleTempFiles(): void {
+  const cutoff = Date.now() - 24 * 60 * 60 * 1000;
+  const patterns = [/^\.export-\d+\.db/, /^\.restore-\d+\.zip$/, /^\.restore-incoming-\d+\.db/];
+  let names: string[];
+  try {
+    names = fs.readdirSync(DATA.dir);
+  } catch {
+    return;
+  }
+  for (const name of names) {
+    if (!patterns.some((p) => p.test(name))) continue;
+    const abs = path.join(DATA.dir, name);
+    try {
+      if (fs.statSync(abs).mtimeMs < cutoff) fs.rmSync(abs, { force: true });
+    } catch {
+      /* best-effort */
+    }
+  }
 }
 
 /**

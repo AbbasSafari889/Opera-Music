@@ -6,6 +6,7 @@ import { isAudioFile } from "../config.js";
 import { getDb } from "../db.js";
 import { fileSize, fileMtime, readMetadata, coverExtForMime } from "./metadataService.js";
 import { saveSongCover } from "./coverService.js";
+import { deleteSong } from "./libraryService.js";
 import type { ScanResult } from "../types.js";
 
 const MAX_DEPTH = 32;
@@ -78,10 +79,24 @@ function registerSourceFolder(dir: string): number | null {
     .all() as Array<{ id: number; path: string }>;
   const match = existing.find((row) => samePath(row.path, abs));
   if (match) return match.id;
-  const row = getOrCreateFolderStmt().get(path.basename(abs), abs, Date.now()) as
-    | { id: number }
-    | undefined;
-  return row ? row.id : null;
+  try {
+    const row = getOrCreateFolderStmt().get(path.basename(abs), abs, Date.now()) as
+      | { id: number }
+      | undefined;
+    return row ? row.id : null;
+  } catch (err) {
+    // importSingleFile (a download finalize) legitimately runs alongside a
+    // scan; both SELECT-then-INSERT racers can reach the UNIQUE insert. When
+    // realpath resolution failed for one of them (transient FS error), the
+    // loser keeps the caller's casing and collides here — re-resolve against
+    // the fresh rows instead of surfacing a 500.
+    const rows = getDb()
+      .prepare("SELECT id, path FROM music_folders")
+      .all() as Array<{ id: number; path: string }>;
+    const winner = rows.find((row) => samePath(row.path, abs));
+    if (winner) return winner.id;
+    throw err;
+  }
 }
 
 const upsertSongStmt = () =>
@@ -443,9 +458,19 @@ async function ingest(
       return;
     }
     if (dup) {
-      rebindSongPath(dup.id, filePath, fileName, folderId, size, contentHash, mtime, now);
-      counts.updated++;
-      return;
+      if (existing) {
+        // Another row already occupies this exact path — rebinding dup onto
+        // it would violate UNIQUE(file_path), fail, count as `failed`, and
+        // repeat identically on EVERY future scan (the row never refreshed).
+        // The row that lives here wins: drop the dead duplicate (its file is
+        // gone; the content now exists at this path) and let the normal
+        // upsert below refresh this row.
+        deleteSong(dup.id);
+      } else {
+        rebindSongPath(dup.id, filePath, fileName, folderId, size, contentHash, mtime, now);
+        counts.updated++;
+        return;
+      }
     }
 
     const row = upsertSongStmt().get(

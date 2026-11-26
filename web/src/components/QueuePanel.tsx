@@ -29,8 +29,12 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
     const fromId = dragIdRef.current;
     if (fromId === null) return;
     const from = queue.findIndex((s) => s.id === fromId);
-    if (from < 0 || from === index) return;
+    if (from < 0) return;
+    // ALWAYS accept the drop, even settled on the origin row: the last
+    // dragover before mouseup decides droppability (same trap SongList
+    // documents), so an early return left the drop never firing.
     e.preventDefault();
+    if (from === index) return;
     reorderQueue(from, index);
   };
   const onRowDrop = (e: React.DragEvent) => {
@@ -45,7 +49,16 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
   // Right-click on a queue row: jump, reorder-as-next, or file ops.
   const buildMenuItems = (song: Song, index: number): MenuItem[] => {
     const items: MenuItem[] = [
-      { label: "Play now", onClick: () => playQueue(queue, index) },
+      {
+        label: "Play now",
+        // Look the index up LIVE: the queue can shift while the menu is open
+        // (auto-advance, another drag), and the captured index used to play
+        // whatever row then occupied it.
+        onClick: () => {
+          const at = queue.findIndex((s) => s.id === song.id);
+          playQueue(queue, at >= 0 ? at : index);
+        },
+      },
       { label: "Play next", onClick: () => playNext(song) },
       "sep",
       { label: "Copy file path", onClick: () => void copyPath(song.filePath) },
@@ -135,6 +148,11 @@ export function QueuePanel({ onClose }: { onClose: () => void }) {
       )}
       {menu && (
         <ContextMenu
+          // Remount per target: right-clicking a second row while a menu is
+          // open used to reconcile the SAME instance, which kept its
+          // `exiting` state (armed by the right-button mousedown) and closed
+          // the fresh menu 150 ms later.
+          key={`${menu.song.id}-${menu.x}-${menu.y}`}
           x={menu.x}
           y={menu.y}
           items={buildMenuItems(menu.song, menu.index)}

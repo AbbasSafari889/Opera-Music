@@ -25,14 +25,28 @@ function pipeToFile(res: Response, stream: fs.ReadStream): void {
  * covers, so browsers can seek/loop reliably).
  */
 export function streamFile(req: Request, res: Response, filePath: string, contentType: string): void {
-  const total = fs.statSync(filePath).size;
+  // The file can vanish between the caller's existsSync and this stat (or be
+  // unreadable) — answer 404 instead of letting the throw surface as a 500.
+  let total: number;
+  try {
+    total = fs.statSync(filePath).size;
+  } catch {
+    throw Object.assign(new Error("File not found"), { status: 404 });
+  }
   const range = req.headers.range;
 
   if (range) {
-    const m = /bytes=(\d*)-(\d*)/.exec(range);
+    // Full-match single range only: multi-range specs and unknown units are
+    // ignored per RFC 7233 §3.1 (the full representation is served instead of
+    // a misleading single-part 206).
+    const m = /^bytes=(\d*)-(\d*)$/.exec(range);
     if (!m) {
-      res.setHeader("Content-Range", `bytes */${total}`);
-      res.status(416).end();
+      res.writeHead(200, {
+        "Content-Type": contentType,
+        "Accept-Ranges": "bytes",
+        "Content-Length": total,
+      });
+      pipeToFile(res, fs.createReadStream(filePath));
       return;
     }
     // RFC 7233: "bytes=START-END", "bytes=START-" (to end), "bytes=-N" (last N).
@@ -102,6 +116,14 @@ export function handle(
       // 4xx responses built by the routes keep their own human messages.
       console.error(err);
       const status = typeof (err as { status?: number })?.status === "number" ? (err as { status: number }).status : 500;
+      // A response that already started (streaming backup, range audio) can
+      // only be abandoned — writing status/headers here would throw
+      // ERR_HTTP_HEADERS_SENT *inside this catch*, and the resulting
+      // unhandled rejection kills the whole server on modern Node.
+      if (res.headersSent) {
+        res.destroy();
+        return;
+      }
       res.status(status).json({
         error: status >= 500 ? "Internal error" : err instanceof Error ? err.message : "Request failed",
       });

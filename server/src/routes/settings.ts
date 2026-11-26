@@ -116,6 +116,12 @@ settingsRouter.get(
           .status(400)
           .json({ error: "folders must be a comma-separated list of folder ids" });
       }
+      // One ? per kept folder lands in two NOT IN clauses inside applyScope;
+      // an unbounded list used to be able to cross SQLite's variable cap and
+      // surface as a generic 500 mid-prepare.
+      if (appFolderIds.length > 1000) {
+        return res.status(400).json({ error: "Too many folders in one export (max 1000)" });
+      }
       for (const id of appFolderIds) {
         if (!getAppFolder(id)) return res.status(404).json({ error: `Folder ${id} not found` });
       }

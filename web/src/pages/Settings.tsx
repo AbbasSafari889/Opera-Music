@@ -79,6 +79,10 @@ export function Settings() {
 
   const startBackupPoll = (runStart: number) => {
     stopBackupPoll();
+    // The <a download> click can fail to produce an export (blocked download,
+    // 409 race): without a give-up the interval polled the status forever and
+    // kept the card busy. 10 minutes covers any real export.
+    const deadline = Date.now() + 10 * 60 * 1000;
     const tick = async () => {
       let s: BackupProgress;
       try {
@@ -87,7 +91,14 @@ export function Settings() {
         return; // transient — the next tick retries
       }
       setBackupProg(s);
-      if (s.active) return;
+      if (s.active) {
+        if (Date.now() > deadline) {
+          stopBackupPoll();
+          watchingExport.current = false;
+          toast("Could not confirm the backup — if no file appeared, try again.", "error");
+        }
+        return;
+      }
       // The FIRST tick runs before the <a> click even reaches the server (and
       // for a tiny zip, the first interval tick can land after it finished) —
       // only a finish belonging to THIS run ends the poll. Anything older is a
@@ -240,7 +251,9 @@ export function Settings() {
       // With a note the message must be READABLE first — reloading instantly
       // would wipe the only warning the user gets about missing files.
       if (s.note) {
-        setRestoring(false);
+        // Keep `restoring` (and the busy Import button) TRUE through the
+        // readable-warning window: re-enabling it for 4 s allowed a second
+        // restore to start against the just-swapped database.
         window.setTimeout(() => window.location.reload(), 4000);
       } else {
         window.location.reload();

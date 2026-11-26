@@ -800,9 +800,16 @@ async function main() {
       const r = await fetch(audioUrl, { headers: { Range: "bytes=50-10" } });
       assert.equal(r.status, 416);
     });
-    await expect("garbage range -> 416", async () => {
+    // RFC 7233 §3.1: a syntactically invalid Range header (or an unknown
+    // unit) is IGNORED — the full representation ships with 200. The old
+    // 416 answered a well-formed request with a misleading error.
+    await expect("garbage range -> 200 (header ignored, full body)", async () => {
       const r = await fetch(audioUrl, { headers: { Range: "bytes=abc" } });
-      assert.equal(r.status, 416);
+      assert.equal(r.status, 200);
+    });
+    await expect("multi-range spec -> 200 (single-part 206 would lie)", async () => {
+      const r = await fetch(audioUrl, { headers: { Range: "bytes=0-1,5-9" } });
+      assert.equal(r.status, 200);
     });
     await expect("audio of unknown id -> 404", async () => {
       const r = await fetch(base + "/api/audio/99999");

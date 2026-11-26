@@ -1,7 +1,7 @@
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { DATA, HOST, WEB_DIR } from "./config.js";
+import { DATA, HOST, insideDataDir, WEB_DIR } from "./config.js";
 import { libraryRouter } from "./routes/library.js";
 import { favoritesRouter } from "./routes/favorites.js";
 import { foldersRouter } from "./routes/folders.js";
@@ -10,6 +10,9 @@ import { coversRouter } from "./routes/covers.js";
 import { settingsRouter } from "./routes/settings.js";
 import { audioRouter } from "./routes/audio.js";
 import { downloadRouter } from "./routes/download.js";
+import { isRestoreActive } from "./services/libraryExclusive.js";
+import os from "node:os";
+import net from "node:net";
 
 export function createApp(): express.Express {
   const app = express();
@@ -65,11 +68,22 @@ export function createApp(): express.Express {
       return "";
     }
   };
+  // LAN mode must still refuse foreign *names*: a DNS-rebinding page serves
+  // its own domain as both Host and Origin, which defeats a bare
+  // originHost === host comparison. A legitimate LAN client reaches this
+  // server by an IP literal, by the machine's own name (with any suffix,
+  // e.g. `mypc.local`), or by loopback — anything else never names this host.
+  const machine = os.hostname().toLowerCase();
+  const hostIsLocal = (name: string): boolean =>
+    LOOPBACK_HOSTS.has(name) || net.isIP(name) !== 0 || name === machine || name.endsWith(`.${machine}`);
   app.use((req, res, next) => {
     const host = hostnameOf(req.headers.host);
     // A request with no readable Host (HTTP/1.0, a proxy) is refused on the
     // default bind: nothing legitimate reaches this server that way.
     if (!host || (loopbackBind && !LOOPBACK_HOSTS.has(host))) {
+      return res.status(403).json({ error: "Forbidden host" });
+    }
+    if (!loopbackBind && !hostIsLocal(host)) {
       return res.status(403).json({ error: "Forbidden host" });
     }
     const origin = req.headers.origin;
@@ -83,7 +97,12 @@ export function createApp(): express.Express {
       } catch {
         /* "null" or malformed — refused below */
       }
-      if (!originHost || (!LOOPBACK_HOSTS.has(originHost) && originHost !== host)) {
+      if (
+        !originHost ||
+        (!LOOPBACK_HOSTS.has(originHost) &&
+          originHost !== host &&
+          !(originHost === "localhost" || originHost === "127.0.0.1" || originHost === "::1"))
+      ) {
         return res.status(403).json({ error: "Forbidden origin" });
       }
     }
@@ -91,6 +110,30 @@ export function createApp(): express.Express {
   });
 
   app.use(express.json({ limit: "1mb" }));
+
+  // ---- Restore exclusivity for library writers ----
+  // A restore closes and swaps the SQLite file. Scan and finalize already
+  // refuse during a restore; every OTHER mutating route (song/folder edits,
+  // favorites, covers, settings) used to run straight into the closed
+  // database (a 500) or commit into the file that is about to be replaced
+  // (a silently lost change). Refuse them all with one gate. Reads stay
+  // allowed — the swap window is milliseconds — and the download proxy is
+  // untouched (only finalize touches the library, and it carries its own
+  // specific guard).
+  app.use("/api", (req, res, next) => {
+    if (
+      isRestoreActive() &&
+      req.method !== "GET" &&
+      req.method !== "HEAD" &&
+      req.method !== "OPTIONS" &&
+      !req.path.startsWith("/download/")
+    ) {
+      return res
+        .status(409)
+        .json({ error: "A backup is being imported — try again in a moment." });
+    }
+    next();
+  });
 
   // ---- API ----
   app.use("/api/songs", libraryRouter);

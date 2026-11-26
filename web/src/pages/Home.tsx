@@ -302,6 +302,9 @@ export function Home() {
       </div>
       {menu && (
         <ContextMenu
+          // Remount per target so a second right-click while a menu is open
+          // gets a fresh instance (the old one was mid-exit-animation).
+          key={`${menu.song.id}-${menu.x}-${menu.y}`}
           x={menu.x}
           y={menu.y}
           items={buildMenuItems(menu.song, menu.list)}

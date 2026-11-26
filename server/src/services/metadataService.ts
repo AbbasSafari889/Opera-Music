@@ -57,6 +57,10 @@ export async function readMetadata(filePath: string): Promise<ParsedMetadata> {
 /**
  * Detect a file extension for a cover, given the upload's content type.
  * Images map to their usual extension; MP4 video is kept for animated/live covers.
+ * Unsupported image types keep a truthful extension instead of being renamed
+ * to .jpg — bytes served as image/jpeg that the browser cannot decode used to
+ * freeze a permanently broken cover (cover_checked = 1, never retried). The
+ * UI falls back to its placeholder for those, which is the honest outcome.
  */
 export function coverExtForMime(mime: string | null): string {
   if (!mime) return "jpg";
@@ -65,6 +69,8 @@ export function coverExtForMime(mime: string | null): string {
   if (m.includes("webp")) return "webp";
   if (m.includes("gif")) return "gif";
   if (m.includes("mp4") || m.includes("video")) return "mp4";
+  if (m.includes("tiff")) return "tiff";
+  if (m.includes("bmp")) return "bmp";
   if (m.includes("jpeg") || m.includes("jpg")) return "jpg";
   return "jpg";
 }

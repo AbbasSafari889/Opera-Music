@@ -20,11 +20,26 @@ const setStmt = () =>
       "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
   );
 
+/**
+ * Read the settings blob, merged over the defaults. Stored keys are filtered
+ * to the known set: a tampered backup (or a pre-filter-era write) used to be
+ * re-serialized on every updateSettings() forever, with no way to remove the
+ * junk through the API. A non-object JSON value degrades to defaults.
+ */
 export function getSettings(): Settings {
   const row = getStmt().get("app") as { value: string } | undefined;
   if (!row) return { ...DEFAULTS };
   try {
-    return { ...DEFAULTS, ...JSON.parse(row.value) };
+    const parsed: unknown = JSON.parse(row.value);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      return { ...DEFAULTS };
+    }
+    const stored = parsed as Record<string, unknown>;
+    const merged: Record<string, unknown> = { ...DEFAULTS };
+    for (const key of Object.keys(DEFAULTS)) {
+      if (key in stored) merged[key] = stored[key];
+    }
+    return merged as unknown as Settings;
   } catch {
     return { ...DEFAULTS };
   }

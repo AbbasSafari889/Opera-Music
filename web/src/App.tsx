@@ -101,6 +101,10 @@ export default function App() {
       else armToast(3200);
     } else {
       disarmToast();
+      // A dismissed toast never receives mouseleave/blur (the element is
+      // gone), so a paused flag armed by hovering it used to stick forever
+      // and make every later toast show without any auto-dismiss timer.
+      toastPaused.current = false;
     }
     return () => {
       disarmToast();

@@ -167,16 +167,32 @@ export function Folders() {
     }
   }, [folderFocus, setFolderFocus]);
 
+  // Composer state belongs to the view that opened it: carrying `creating`/
+  // `newName`/`renaming` across a navigation used to show a stray subfolder
+  // input in the new collection (or a dead "+ Subfolder" button while a
+  // rename input existed for a folder that is no longer open).
+  useEffect(() => {
+    setCreating(false);
+    setNewName("");
+    setRenaming(null);
+  }, [view]);
+
   // For the collection view, load breadcrumb path + child folders.
   useEffect(() => {
     if (view.kind !== "folder") return;
+    // Drop the PREVIOUS folder's chain immediately: rendering it under the
+    // new title offered ancestor links into unrelated folders.
+    setPath([]);
     const load = () => {
-      api.getFolderPath(view.id).then(({ path }) => setPath(path)).catch(() => undefined);
+      api.getFolderPath(view.id).then(({ path }) => setPath(path)).catch(() => setPath([]));
       api
         .listFolderChildren(view.id)
         .then(({ folders }) => {
           setChildren(folders);
-          loadCollages(folders.map((f) => f.id));
+          // The OPEN folder needs its collage sample too — it only used to be
+          // fetched while it sat in a grid as a root/child card, so a coverless
+          // nested folder opened from the sidebar rendered a bare glyph.
+          loadCollages([view.id, ...folders.map((f) => f.id)]);
         })
         .catch(() => undefined);
     };
@@ -204,6 +220,7 @@ export function Folders() {
     error,
     loadMore,
     loadAll,
+    reload,
   } = usePaginatedSongs(folderQuery, view.kind === "grid" ? "grid" : resetKey, 300);
 
   const playAll = async () => {
@@ -349,6 +366,15 @@ export function Folders() {
     e.dataTransfer.dropEffect = "move";
     setDropTarget(folderId);
   };
+  // Moving off a card (into the grid gaps) must drop the highlight: without
+  // a dragleave the last hovered card kept its `.drop-over` ring while the
+  // pointer rested somewhere that accepts nothing.
+  const onCardDragLeave = (e: React.DragEvent, folderId: number | "none") => {
+    if (dropTarget !== folderId) return;
+    const to = e.relatedTarget as Node | null;
+    if (to && e.currentTarget.contains(to)) return; // still inside this card
+    setDropTarget(null);
+  };
 
   // A drag that ends OUTSIDE any card (Esc, release in empty space) fires no
   // drop — without this the last `.drop-over` ring stayed lit indefinitely.
@@ -433,6 +459,7 @@ export function Folders() {
                 }
               }}
               onDragOver={(e) => onCardDragOver(e, "none")}
+              onDragLeave={(e) => onCardDragLeave(e, "none")}
               onDrop={(e) => onCardDrop(e, "none")}
             >
               <div className="folder-cover special-none">
@@ -456,6 +483,7 @@ export function Folders() {
                 canMoveUp={idx > 0}
                 canMoveDown={idx < roots.length - 1}
                 onDragOver={(e) => onCardDragOver(e, f.id)}
+                onDragLeave={(e) => onCardDragLeave(e, f.id)}
                 onDrop={(e) => onCardDrop(e, f.id)}
               />
             ))}
@@ -636,6 +664,7 @@ export function Folders() {
                     canMoveUp={idx > 0}
                     canMoveDown={idx < children.length - 1}
                     onDragOver={(e) => onCardDragOver(e, c.id)}
+                    onDragLeave={(e) => onCardDragLeave(e, c.id)}
                     onDrop={(e) => onCardDrop(e, c.id)}
                   />
                 ))}
@@ -660,6 +689,10 @@ export function Folders() {
               onReorder={(ids) => {
                 api.reorderSongs(ids).catch((e) => {
                   toast(`Could not save the new order: ${e instanceof Error ? e.message : String(e)}`, "error");
+                  // The optimistic local order must not outlive a failed
+                  // persist: reload the server's truth (dragEnd's restore
+                  // only covers a drag that never dropped).
+                  reload();
                 });
               }}
               emptyMessage={
@@ -685,6 +718,7 @@ function FolderCard({
   canMoveUp,
   canMoveDown,
   onDragOver,
+  onDragLeave,
   onDrop,
 }: {
   folder: AppFolder;
@@ -696,6 +730,7 @@ function FolderCard({
   canMoveUp?: boolean;
   canMoveDown?: boolean;
   onDragOver: (e: React.DragEvent) => void;
+  onDragLeave: (e: React.DragEvent) => void;
   onDrop: (e: React.DragEvent) => void;
 }) {
   return (
@@ -719,6 +754,7 @@ function FolderCard({
         }
       }}
       onDragOver={onDragOver}
+      onDragLeave={onDragLeave}
       onDrop={onDrop}
     >
       <div className="folder-cover">

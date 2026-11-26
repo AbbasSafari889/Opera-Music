@@ -148,18 +148,22 @@ export function getSongsByIds(ids: number[]): Song[] {
  * Record a play: bump play_count and stamp last_played_at.
  * Rapid re-plays of the same song (double-click, seek-back) count once per
  * 30 seconds so history stays meaningful without a debouncing client.
+ * The 30 s window anchors to the last COUNTED play: previously
+ * last_played_at was restamped on every call, so replaying a short track at
+ * < 30 s intervals kept the comparison inside the window forever and
+ * play_count never grew past 1.
  */
 export function recordPlay(id: number): { playCount: number; lastPlayedAt: number } | null {
   const now = Date.now();
-  const changes = getDb()
-    .prepare(
-      `UPDATE songs SET
-         play_count = play_count + CASE WHEN last_played_at < ? THEN 1 ELSE 0 END,
-         last_played_at = ?
-       WHERE id = ?`,
-    )
-    .run(now - 30_000, now, id);
-  if (Number(changes.changes) === 0) return null;
+  const existing = getSong(id);
+  if (!existing) return null;
+  if (existing.lastPlayedAt >= now - 30_000) {
+    // Inside the de-dupe window: neither the count nor the anchor moves.
+    return { playCount: existing.playCount, lastPlayedAt: existing.lastPlayedAt };
+  }
+  getDb()
+    .prepare("UPDATE songs SET play_count = play_count + 1, last_played_at = ? WHERE id = ?")
+    .run(now, id);
   const row = getDb()
     .prepare("SELECT play_count AS playCount, last_played_at AS lastPlayedAt FROM songs WHERE id = ?")
     .get(id) as { playCount: number; lastPlayedAt: number } | undefined;
@@ -219,7 +223,16 @@ export function updateSong(id: number, patch: SongPatch): Song {
   if (patch.appFolderId !== undefined) {
     sets.push("app_folder_id = ?");
     params.push(patch.appFolderId);
-    if (patch.appFolderId !== null) {
+    // Only append to the end of the destination when the folder actually
+    // changes: a move to the song's CURRENT folder used to teleport it to
+    // the end of the very list it was already in.
+    const currentFolderId = getDb()
+      .prepare("SELECT app_folder_id FROM songs WHERE id = ?")
+      .get(id) as { app_folder_id: number | null } | undefined;
+    if (
+      patch.appFolderId !== null &&
+      patch.appFolderId !== currentFolderId?.app_folder_id
+    ) {
       const next = getDb()
         .prepare("SELECT COALESCE(MAX(sort_order), -1) AS m FROM songs WHERE app_folder_id = ?")
         .get(patch.appFolderId) as { m: number };
@@ -534,18 +547,19 @@ export function reorderSongs(ids: number[]): void {
 
   // Shift the unlisted songs of every folder the reorder touched (one query
   // per folder — a reorder always comes from a single folder view in practice).
+  // The unorganized bucket (app_folder_id IS NULL) is a scope too: filtering it
+  // out used to skip the shift for NULL-folder reorders, so stale positions
+  // interleaved with the freshly assigned ones.
   const placeholders = ids.map(() => "?").join(",");
   const folders = db
-    .prepare(
-      `SELECT DISTINCT app_folder_id AS f FROM songs
-       WHERE id IN (${placeholders}) AND app_folder_id IS NOT NULL`,
-    )
-    .all(...ids) as Array<{ f: number }>;
+    .prepare(`SELECT DISTINCT app_folder_id AS f FROM songs WHERE id IN (${placeholders})`)
+    .all(...ids) as Array<{ f: number | null }>;
   const shift = db.prepare(
     `UPDATE songs SET sort_order = sort_order + ?, updated_at = ?
-     WHERE app_folder_id = ? AND id NOT IN (${placeholders})`,
+     WHERE app_folder_id IS ? AND id NOT IN (${placeholders})`,
   );
   for (const { f } of folders) {
+    // `IS ?` matches NULL as well as a concrete id — one statement covers both.
     shift.run(ids.length, now, f, ...ids);
   }
 }

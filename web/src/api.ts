@@ -302,7 +302,9 @@ export const api = {
       const body = (await res.json().catch(() => ({}))) as { error?: string };
       throw new Error(body?.error ?? `Restore failed (${res.status})`);
     }
-    return (await res.json()) as RestoreSummary;
+    // A 200 with an empty/non-JSON body must not surface a succeeded restore
+    // as a thrown SyntaxError.
+    return (await res.json().catch(() => ({}))) as RestoreSummary;
   },
 
   getSettings: () => request<{ settings: Settings }>(`/api/settings`),
@@ -325,7 +327,7 @@ export const api = {
     // re-renders the new image, while unrelated thumbnails keep their URL.
     bumpCoverVersion(coverUrl(id));
     notify("covers", { kind: "song", id });
-    return (await res.json()) as { coverPath: string; coverVideo: boolean };
+    return (await res.json().catch(() => ({}))) as { coverPath: string; coverVideo: boolean };
   },
 
   /** Upload raw cover bytes (image or MP4 video) for a folder. */
@@ -341,6 +343,6 @@ export const api = {
     }
     bumpCoverVersion(folderCoverUrl(id));
     notify("covers", { kind: "folder", id });
-    return (await res.json()) as { coverPath: string; coverVideo: boolean };
+    return (await res.json().catch(() => ({}))) as { coverPath: string; coverVideo: boolean };
   },
 };

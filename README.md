@@ -1,6 +1,6 @@
 # Opera Music
 
-[![Version](https://img.shields.io/badge/Version-1.8.5-blue.svg)](#4--run--build-commands)
+[![Version](https://img.shields.io/badge/Version-1.8.6-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
 [![Test Suite](https://img.shields.io/badge/Tests-464%20Passing-brightgreen.svg)](#tests)
@@ -257,14 +257,14 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.5** are on the
+Ready-to-run Windows x64 packages for **v1.8.6** are on the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
 (building locally writes the same two files to `release/`):
 
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.8.5.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.5/Opera-Music-Setup-1.8.5.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
-| [`Opera-Music-Portable-1.8.5.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.5/Opera-Music-Portable-1.8.5.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
+| [`Opera-Music-Setup-1.8.6.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.6/Opera-Music-Setup-1.8.6.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
+| [`Opera-Music-Portable-1.8.6.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.6/Opera-Music-Portable-1.8.6.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
 
 ### Requirements
 
@@ -338,7 +338,8 @@ cannot observe (CoverArt recovery, keyboard guards, tray lifecycle, toast layout
 service worker, ARIA structure).
 
 The **1.8.5 regression sweep** checks the 32 original structural/behavioral fixes,
-all 20 fixes from the 1.8.4 audit, and the 1.8.5 app-wide focus change:
+all 20 fixes from the 1.8.4 audit, and the 1.8.5 app-wide focus change (1.8.6's
+hardening rides the same suites — the bug-hunt and selfcheck cover its fixes):
 
 ```bash
 npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (66 checks)
@@ -719,9 +720,10 @@ indexes are created, and — because installing a new version must never cost th
 a **rolling `library.db.bak` snapshot is taken before the first schema upgrade** of a
 session (fresh databases and no-op boots skip it).
 
-**Updating is in-place.** 1.8.4 and 1.8.5 add no table or column, so an existing 1.8.x
-`library.db` opens unchanged; the installer keeps the data folder chosen previously, and
-the pre-update snapshot still runs before any future column migration.
+**Updating is in-place.** 1.8.4, 1.8.5 and 1.8.6 add no table or column, so an
+existing 1.8.x `library.db` opens unchanged; the installer keeps the data folder
+chosen previously, and the pre-update snapshot still runs before any future
+column migration.
 
 **App-level metadata editing:** user edits (display title, artist, album) are written to our
 own `songs` table, **never back into the audio file**. Each edited field records an

@@ -136,7 +136,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentSong = currentIndex >= 0 ? queue[currentIndex] : null;
 
   const applySettings = useCallback((s: Settings) => {
-    skipNextVolumePersist.current = true;
+    // Arm the skip ONLY when the element's volume actually changes: an
+    // already-equal value fires no volumechange, and an armed-but-never-
+    // consumed flag used to swallow the next REAL user adjustment.
+    skipNextVolumePersist.current = Math.abs(s.volume - player.volume) > 1e-4;
     player.setVolume(s.volume);
     setRepeat(s.repeatMode);
     setShuffle(s.shuffle === 1);
@@ -188,9 +191,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
     api.updateSettings({ repeatMode: mode }).catch(() => undefined);
   }, []);
 
-  // ---- Session persistence (queue + track + position across restarts) ----
+  // Session persistence (queue + track + position across restarts) ----
   const sessionSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const lastPosSave = useRef(0);
+  /** True once the mount-time restore has fully settled (or found nothing). */
+  const sessionRestoreDone = useRef(false);
 
   const persistSession = useCallback((immediate = false) => {
     const write = () => {
@@ -222,12 +227,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // The very first run happens on mount, while the queue is still empty and the
   // restore below hasn't fetched yet. Writing then would `removeItem` the saved
   // session, so a slow or failing /songs/by-ids wiped it permanently. Skip it.
+  // Under StrictMode the effect ALSO re-runs on the simulated remount (so the
+  // firstPersist guard alone is not enough) — hold off until the restore has
+  // fully settled.
   const firstPersist = useRef(true);
   useEffect(() => {
     if (firstPersist.current) {
       firstPersist.current = false;
       return;
     }
+    if (!sessionRestoreDone.current) return;
     persistSession();
   }, [queue, currentId, persistSession]);
 
@@ -263,43 +272,52 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (restoredRef.current) return;
     restoredRef.current = true;
-    let raw: string | null = null;
-    try {
-      raw = localStorage.getItem(SESSION_KEY);
-    } catch {
-      return;
-    }
-    if (!raw) return;
-    let saved: SavedSession;
-    try {
-      saved = JSON.parse(raw) as SavedSession;
-    } catch {
-      return;
-    }
-    if (!saved || !Array.isArray(saved.ids) || saved.ids.length === 0) return;
-    // Defensive: an old session could hold duplicates, which break the
-    // id → index derivation (see addToQueue).
-    const ids = [...new Set(saved.ids.filter((v) => Number.isInteger(v)))];
-    if (ids.length === 0) return;
-    api
-      .getSongsByIds(ids)
-      .then(({ songs }) => {
-        // Never clobber a queue the user already built this session.
-        if (queueRef.current.length > 0 || songs.length === 0) return;
-        queueRef.current = songs;
-        setQueue(songs);
-        const cur =
-          saved.currentId != null ? songs.find((s) => s.id === saved.currentId) : undefined;
-        if (cur) {
-          currentIdRef.current = cur.id;
-          setCurrentId(cur.id);
-          setDuration(cur.duration ?? 0);
-          const pos = Number.isFinite(saved.position) && saved.position > 0 ? saved.position : 0;
-          if (pos > 0) setCurrentTime(pos);
-          player.load(audioUrl(cur.id), false, pos);
-        }
-      })
-      .catch(() => undefined);
+    void (async () => {
+      let raw: string | null = null;
+      try {
+        raw = localStorage.getItem(SESSION_KEY);
+      } catch {
+        return;
+      }
+      if (!raw) return;
+      let saved: SavedSession;
+      try {
+        saved = JSON.parse(raw) as SavedSession;
+      } catch {
+        return;
+      }
+      if (!saved || !Array.isArray(saved.ids) || saved.ids.length === 0) return;
+      // Defensive: an old session could hold duplicates, which break the
+      // id → index derivation (see addToQueue).
+      const ids = [...new Set(saved.ids.filter((v) => Number.isInteger(v)))];
+      if (ids.length === 0) return;
+      let songs: Song[] = [];
+      try {
+        songs = (await api.getSongsByIds(ids)).songs;
+      } catch {
+        return;
+      }
+      // Never clobber a queue the user already built this session.
+      if (queueRef.current.length > 0 || songs.length === 0) return;
+      queueRef.current = songs;
+      setQueue(songs);
+      const cur = saved.currentId != null ? songs.find((s) => s.id === saved.currentId) : undefined;
+      if (cur) {
+        currentIdRef.current = cur.id;
+        setCurrentId(cur.id);
+        setDuration(cur.duration ?? 0);
+        const pos = Number.isFinite(saved.position) && saved.position > 0 ? saved.position : 0;
+        // A position past the track's real duration (file replaced since the
+        // session was saved) would seek past the end and fire `ended` — with
+        // repeat-all that starts PLAYBACK on reopen. Clamp it.
+        const maxPos = cur.duration && cur.duration > 0 ? Math.max(0, cur.duration - 1) : 0;
+        const clamped = maxPos > 0 ? Math.min(pos, maxPos) : pos;
+        if (clamped > 0) setCurrentTime(clamped);
+        player.load(audioUrl(cur.id), false, clamped);
+      }
+    })().finally(() => {
+      sessionRestoreDone.current = true;
+    });
   }, []);
 
   // Subscribe to player events.
@@ -369,8 +387,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setQueue(q);
     setCurrentId(id);
     currentIdRef.current = id;
-    // player.load() skips the assignment when src is unchanged (which would
-    // otherwise just resume). Clicking the current track should restart it.
+    // A track change must not inherit the previous track's duration/position:
+    // if the new file never loads, the progress bar used to keep showing the
+    // dead track's time indefinitely.
+    if (!sameTrack) {
+      setCurrentTime(0);
+      setDuration(0);
+    }
+    // Clicking the current track should restart it (the queue patch below and
+    // the explicit seek both assume a fresh start).
     if (sameTrack) player.seek(0);
     player.load(audioUrl(id), true);
     // Play history (server de-dupes rapid re-plays); errors are non-fatal.
@@ -547,10 +572,16 @@ export function AppProvider({ children }: { children: ReactNode }) {
       return;
     }
     if (shuffleRef.current && shuffleHistory.current.length > 0) {
-      const prevId = shuffleHistory.current.pop()!;
-      if (q.some((s) => s.id === prevId)) {
-        commitPlay(q, prevId);
-        return;
+      // Consume history entries until one still exists in the queue: a
+      // popped-but-removed id used to be silently destroyed (one Back press
+      // ate two history slots) and stale entries from a previous shuffle run
+      // could jump to an unexpected track.
+      while (shuffleHistory.current.length > 0) {
+        const prevId = shuffleHistory.current.pop()!;
+        if (q.some((s) => s.id === prevId)) {
+          commitPlay(q, prevId);
+          return;
+        }
       }
     }
     let idx = q.findIndex((s) => s.id === current);
@@ -599,22 +630,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const toggleShuffle = useCallback(() => {
-    setShuffle((s) => {
-      const next = !s;
-      shuffleRef.current = next;
-      persistShuffle(next);
-      return next;
-    });
+    // Computed OUTSIDE the updater (updaters must be pure — React may run
+    // them twice, and side effects inside them double-fired the PATCH).
+    const next = !shuffleRef.current;
+    shuffleRef.current = next;
+    setShuffle(next);
+    // A fresh shuffle run must not inherit the old history: Prev used to pop
+    // stale ids and jump to a track the user never heard in this run.
+    shuffleHistory.current = [];
+    persistShuffle(next);
   }, [persistShuffle]);
 
   const cycleRepeat = useCallback(() => {
-    setRepeat((r) => {
-      const order: RepeatMode[] = ["off", "all", "one"];
-      const next = order[(order.indexOf(r) + 1) % order.length];
-      repeatRef.current = next;
-      persistRepeat(next);
-      return next;
-    });
+    const order: RepeatMode[] = ["off", "all", "one"];
+    const next = order[(order.indexOf(repeatRef.current) + 1) % order.length];
+    repeatRef.current = next;
+    setRepeat(next);
+    persistRepeat(next);
   }, [persistRepeat]);
 
   const setSettings = useCallback(async (patch: Partial<Settings>) => {
@@ -624,6 +656,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // response would revert it (and the resulting volumechange would re-persist
     // the old value). Overlay the pending volume when one exists.
     if (pendingVolume.current !== null) next.volume = pendingVolume.current;
+    // Same for a shuffle/repeat toggle whose own PATCH is still in flight —
+    // an older blob response used to flip the UI back for a moment.
+    next.shuffle = shuffleRef.current ? 1 : 0;
+    next.repeatMode = repeatRef.current;
     setSettingsState(next);
     applySettings(next);
   }, [applySettings]);
@@ -644,7 +680,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     [],
   );
 
-  // Sync queue when songs are deleted or refreshed across the library
+  // Sync queue when songs are deleted, edited or moved across the library
   useEffect(() => {
     return onSongs(() => {
       const currentIds = queueRef.current.map((s) => s.id);
@@ -652,19 +688,26 @@ export function AppProvider({ children }: { children: ReactNode }) {
       api
         .getSongsByIds(currentIds)
         .then(({ songs: fresh }) => {
-          const freshSet = new Set(fresh.map((s) => s.id));
-          if (fresh.length !== queueRef.current.length) {
-            const filtered = queueRef.current.filter((s) => freshSet.has(s.id));
-            queueRef.current = filtered;
-            setQueue(filtered);
-            if (currentIdRef.current !== null && !freshSet.has(currentIdRef.current)) {
-              player.unload();
-              setCurrentId(null);
-              currentIdRef.current = null;
-              setCurrentTime(0);
-              setDuration(0);
-            }
+          const freshMap = new Map(fresh.map((s) => [s.id, s]));
+          const next = queueRef.current
+            .filter((s) => freshMap.has(s.id))
+            .map((s) => freshMap.get(s.id)!);
+          // A deletion shrinks the list; a title/artist edit keeps its length
+          // equal but must STILL reach the queue — Now Playing, the player bar
+          // and MediaSession used to show the stale title until restart.
+          const changed =
+            next.length !== queueRef.current.length ||
+            next.some((s, i) => s !== queueRef.current[i]);
+          if (!changed) return;
+          if (currentIdRef.current !== null && !freshMap.has(currentIdRef.current)) {
+            player.unload();
+            setCurrentId(null);
+            currentIdRef.current = null;
+            setCurrentTime(0);
+            setDuration(0);
           }
+          queueRef.current = next;
+          setQueue(next);
         })
         .catch(() => undefined);
     });

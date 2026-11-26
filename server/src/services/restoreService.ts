@@ -95,7 +95,14 @@ const MAX_RESTORE_BYTES = 64 * 1024 * 1024 * 1024;
 const MANIFEST = "manifest.json";
 const EXTERNAL = "external";
 /** Never used as a restored folder name (they belong to the app itself). */
-const RESERVED_NAMES = new Set(["downloads", "covers", "backups", "engine-venv", "unstream-jobs"]);
+const RESERVED_NAMES = new Set([
+  "downloads",
+  "covers",
+  "backups",
+  "engine-venv",
+  "unstream-jobs",
+  "external",
+]);
 
 /**
  * Per-source ceiling on how much audio a backup will walk. Depth alone did
@@ -127,6 +134,16 @@ function appVersion(): string {
   return "-";
 }
 
+/** Synchronous pause (event loop blocked) — for retrying a Windows unlink
+ *  whose fd release is imminent. No-op fallback when Atomics.wait is refused. */
+function syncSleep(ms: number): void {
+  try {
+    Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms);
+  } catch {
+    /* non-blockable context — continue without the pause */
+  }
+}
+
 /** One folder name safe to use as a path segment under the data dir. */
 function sanitizeName(name: string): string {
   const clean = name
@@ -150,10 +167,16 @@ function sanitizeName(name: string): string {
 function isInside(p: string, dir: string): boolean {
   const abs = path.resolve(p);
   const base = path.resolve(dir);
-  if (abs === base) return true;
-  const a = abs.toLowerCase();
-  const b = base.toLowerCase();
-  return a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+  // Equality must compare the way the prefix below does — case-insensitively
+  // on Windows. A source folder registered with different drive-letter casing
+  // than DATA.dir used to fail BOTH checks and be mis-filed as external
+  // (duplicated in the zip, remapped to a copy of itself on restore).
+  if (process.platform === "win32") {
+    const a = abs.toLowerCase();
+    const b = base.toLowerCase();
+    return a === b || a.startsWith(b.endsWith(path.sep) ? b : b + path.sep);
+  }
+  return abs === base || abs.startsWith(base.endsWith(path.sep) ? base : base + path.sep);
 }
 
 /** Every regular file under `dir`, recursively (symlinks and dot-dirs skipped —
@@ -265,6 +288,31 @@ function stemSet(files: Set<string>): Set<string> {
 interface ZipEntry {
   abs: string;
   zip: string;
+}
+
+/**
+ * Read `music_folders` and song paths from the SNAPSHOT, never the live db.
+ * The VACUUM INTO copy is atomic; the live tables keep moving while a long
+ * export runs, so a scan completing mid-export used to register a source
+ * folder whose rows the zipped database never carried (orphan audio on
+ * restore) — or drop one whose audio was walked but whose rows were gone.
+ */
+async function readSnapshotSources(
+  snapshotPath: string,
+): Promise<{ folders: string[]; songPaths: string[] }> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const snap = new DatabaseSync(snapshotPath, { readOnly: true });
+  try {
+    const folders = (
+      snap.prepare("SELECT path FROM music_folders").all() as Array<{ path: string }>
+    ).map((r) => r.path);
+    const songPaths = (
+      snap.prepare("SELECT file_path FROM songs").all() as Array<{ file_path: string }>
+    ).map((r) => r.file_path);
+    return { folders, songPaths };
+  } finally {
+    snap.close();
+  }
 }
 
 /** One flat-or-recursive file list, used for every payload directory so the
@@ -460,22 +508,36 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
     throw Object.assign(new Error("A backup is already being created."), { status: 409 });
   }
   backupProgress = freshProgress(!!folderIds, folderIds?.length ?? 0);
+  // Identity of THIS run: `res.on("close")` always fires right after
+  // "finish", and a second export may already own the status object by then —
+  // the old settle() compared finishedAt against whatever was current and
+  // stamped the NEW run finished/cancelled on behalf of the old one.
+  const run = backupProgress;
 
   const vacuumPath = path.join(DATA.dir, `.export-${Date.now()}.db`);
   const cleanup = () => {
-    try {
-      // A scoped snapshot may have journal files beside it if close was abrupt.
-      for (const suffix of ["", "-wal", "-shm"]) {
-        fs.rmSync(`${vacuumPath}${suffix}`, { force: true });
+    // Windows keeps the snapshot db open until the archiver's fd is GC'd; a
+    // bare rm on the abort path used to fail with EBUSY and leak one
+    // multi-GB temp per aborted export. Retry briefly; a stale leftover is
+    // also swept on the next boot (db.ts).
+    for (const suffix of ["", "-wal", "-shm"]) {
+      const target = `${vacuumPath}${suffix}`;
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          fs.rmSync(target, { force: true });
+          break;
+        } catch {
+          if (attempt === 3) break;
+          syncSleep(100 * (attempt + 1));
+        }
       }
-    } catch {
-      /* best-effort */
     }
   };
   /** First terminal event wins: finish (full), close-abort, or error. */
   const settle = (patch: Partial<BackupProgress>): void => {
-    if (backupProgress.finishedAt) return;
-    backupProgress = { ...backupProgress, ...patch, active: false, finishedAt: Date.now() };
+    if (backupProgress !== run) return;
+    if (run.finishedAt) return;
+    backupProgress = { ...run, ...patch, active: false, finishedAt: Date.now() };
   };
 
   // Terminal events attached BEFORE the (potentially minutes-long) prepare
@@ -512,18 +574,22 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
     // folders, and collect the file/cover sets the payload filters need.
     const scope = folderIds ? await applyScope(vacuumPath, folderIds) : null;
 
-    // Classify every registered source folder: inside the data dir (carried
-    // with its relative prefix) or outside (carried under a unique folder name
-    // and relocated under the data dir on restore).
-    const sources = db.prepare("SELECT path FROM music_folders").all() as Array<{ path: string }>;
-    const sourcePaths = sources.map((s) => path.resolve(s.path));
+    // Source classification + orphan accounting read the SNAPSHOT, not the
+    // live db (see readSnapshotSources).
+    const snapshot = await readSnapshotSources(vacuumPath);
+    const sourcePaths = snapshot.folders.map((s) => path.resolve(s));
     const usedNames = new Set<string>([...RESERVED_NAMES]);
     const internal: string[] = [];
     const externalRaw: string[] = [];
     for (const abs of sourcePaths) {
       if (isInside(abs, DATA.dir)) {
         const rel = path.relative(DATA.dir, abs).split(path.sep).join("/");
-        if (rel && rel !== "downloads" && !internal.includes(rel)) internal.push(rel);
+        // App-owned directories (covers, engine-venv, …) are never payload
+        // sources — "covers" as a scanned source used to zip every mp4 cover
+        // a second time under the same name. downloads stays excluded too;
+        // its files ride under the dedicated downloads/ bucket below.
+        const top = rel.split("/")[0].toLowerCase();
+        if (rel && !RESERVED_NAMES.has(top) && !internal.includes(rel)) internal.push(rel);
       } else {
         externalRaw.push(abs);
       }
@@ -587,10 +653,9 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
         ...canonSources,
         ...internal.map((r) => path.join(DATA.dir, r)),
       ];
-      const rows = db.prepare("SELECT file_path FROM songs").all() as Array<{ file_path: string }>;
       let orphans = 0;
-      for (const r of rows) {
-        if (fs.existsSync(r.file_path) && !roots.some((root) => isInside(r.file_path, root))) {
+      for (const r of snapshot.songPaths) {
+        if (fs.existsSync(r) && !roots.some((root) => isInside(r, root))) {
           orphans += 1;
         }
       }
@@ -645,13 +710,22 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
     }
 
     const manifestBuf = Buffer.from(JSON.stringify(manifest, null, 2));
+    // Drop entries whose file vanished between collection and streaming:
+    // archiver raises on a missing file, and one deleted song used to abort
+    // the whole (possibly multi-GB) zip mid-flight.
+    const streamable = entries.filter((e) => fs.existsSync(e.abs));
+    if (streamable.length !== entries.length) {
+      console.warn(
+        `[backup] ${entries.length - streamable.length} payload file(s) vanished before streaming — skipped`,
+      );
+    }
     let vacuumSize = 0;
     try {
       vacuumSize = fs.statSync(vacuumPath).size;
     } catch {
       /* nothing sensible to report */
     }
-    backupProgress.total = manifestBuf.length + vacuumSize + filesSize(entries);
+    backupProgress.total = manifestBuf.length + vacuumSize + filesSize(streamable);
 
     // The client vanished during prepare — the close handler above already
     // settled the progress; don't write headers or build a zip nobody will read.
@@ -687,14 +761,15 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
 
     archive.append(manifestBuf, { name: MANIFEST });
     archive.file(vacuumPath, { name: "library.db" });
-    for (const e of entries) archive.file(e.abs, { name: e.zip });
+    for (const e of streamable) archive.file(e.abs, { name: e.zip });
     await archive.finalize();
   } catch (err) {
     cleanup();
-    if (clientGone) {
-      // Abort from the close handler — the response is already gone, there is
-      // nobody to answer, and rethrowing would make handle() write to a dead
-      // socket. The progress was settled as `cancelled` above.
+    if (clientGone || res.headersSent || res.writableEnded) {
+      // Abort from the close handler or a failure after bytes moved — the
+      // response is already gone, there is nobody to answer, and rethrowing
+      // would make handle() write to a dead socket. The progress was
+      // settled above.
       return;
     }
     settle({ error: err instanceof Error ? err.message : String(err) });
@@ -806,7 +881,13 @@ function entryDestination(rel: string, manifest: BackupManifest, incomingDb: str
     const slash = rest.indexOf("/");
     if (slash > 0) {
       const targetName = sanitizeName(rest.slice(0, slash));
-      dest = path.resolve(DATA.dir, targetName, rest.slice(slash + 1));
+      // A folder name owned by the app itself (covers, engine-venv, …) must
+      // not be extracted over — genuine backups cannot produce it
+      // (RESERVED_NAMES seeds the used-name set), so this only fires on a
+      // crafted zip, and skipping the entry is the safe answer.
+      if (!RESERVED_NAMES.has(targetName.toLowerCase())) {
+        dest = path.resolve(DATA.dir, targetName, rest.slice(slash + 1));
+      }
     }
   } else {
     // manifest.json was consumed in pass 1 — never re-extract it.
@@ -1097,7 +1178,9 @@ async function receiveZip(req: Request): Promise<string> {
     });
     out.on("error", (e: NodeJS.ErrnoException) => {
       discard = true;
-      fail(`Could not store the upload: ${e.message}`);
+      // A server-side storage failure (disk full, permission) is not the
+      // client's fault — 500, not 400.
+      fail(`Could not store the upload: ${e.message}`, 500);
     });
   });
   return tmp;
@@ -1135,6 +1218,15 @@ export async function receiveAndRestore(req: Request): Promise<RestoreSummary> {
       409,
     );
   }
+  // The reverse direction of streamBackup's restore check: a swap running
+  // while a zip streams would overwrite payload files the archiver is still
+  // reading, and close the snapshot db out from under it.
+  if (getBackupProgress().active) {
+    throw new RestoreError(
+      "A backup is being created — wait for it to finish, then import again.",
+      409,
+    );
+  }
   beginRestore();
   try {
     return await receiveAndRestoreLocked(req);
@@ -1169,9 +1261,16 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
           /* fresh restore point */
         }
       }
+      // Copy each file to a temp name and RENAME it into place. A copyFileSync
+      // that dies mid-write (ENOSPC) used to leave a PARTIAL restore point
+      // whose existsSync() passed — the rollback then deleted the intact live
+      // database and installed the truncated copy over it.
       for (const suffix of ["", "-wal", "-shm"]) {
         const src = `${DATA.dbPath}${suffix}`;
-        if (fs.existsSync(src)) fs.copyFileSync(src, `${restorePoint}${suffix}`);
+        if (!fs.existsSync(src)) continue;
+        const tmp = `${restorePoint}${suffix}.tmp`;
+        fs.copyFileSync(src, tmp);
+        fs.renameSync(tmp, `${restorePoint}${suffix}`);
       }
       for (const suffix of ["", "-wal", "-shm"]) {
         try {

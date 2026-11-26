@@ -31,10 +31,17 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
 
   // Monotonic sequence: bumped on every reset so stale responses are dropped.
   const seqRef = useRef(0);
+  // A live-refresh that lands while a page load is in flight must not bump the
+  // sequence (that dropped the in-flight response wholesale and reloaded only
+  // the pre-flight depth — deep-scrolled rows vanished). Queue it instead.
+  const inFlight = useRef(false);
+  const refreshQueued = useRef(false);
+  const refreshLoadedRef = useRef<() => void>(() => undefined);
 
   const load = useCallback(
     async (reset: boolean, resetLimit?: number) => {
       const seq = seqRef.current;
+      inFlight.current = true;
       setLoading(true);
       try {
         const offset = reset ? 0 : offsetRef.current;
@@ -72,10 +79,15 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
         // rendered an empty list as if the library were empty.
         setError(e instanceof Error ? e.message : "Could not load songs");
       } finally {
+        inFlight.current = false;
         // Only clear the spinner if we're still the latest request.
         if (seq === seqRef.current) {
           setInitialLoaded(true);
           setLoading(false);
+          if (refreshQueued.current) {
+            refreshQueued.current = false;
+            void refreshLoadedRef.current();
+          }
         }
       }
     },
@@ -99,11 +111,18 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
   // already loaded (not just page 1) — collapsing a 3000-row scroll back to
   // 400 rows silently discarded the user's place while `total` still said 5000.
   const refreshLoaded = useCallback(() => {
+    // An in-flight page load keeps its sequence: queue the refresh for the
+    // moment the load settles (see load's finally) instead of invalidating it.
+    if (inFlight.current) {
+      refreshQueued.current = true;
+      return;
+    }
     seqRef.current += 1;
     const loadedRows = offsetRef.current;
     offsetRef.current = 0;
     load(true, loadedRows > pageSize ? loadedRows : undefined);
   }, [load, pageSize]);
+  refreshLoadedRef.current = refreshLoaded;
 
   useEffect(() => onSongs(refreshLoaded), [refreshLoaded]);
 

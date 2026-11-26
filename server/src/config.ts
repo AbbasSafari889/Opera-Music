@@ -9,12 +9,44 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
  * - Default: <project-root>/data (two levels up from this compiled module).
  * - Override with OPERA_DATA_DIR for custom local-first layouts.
  */
-const DATA_DIR = path.resolve(
+let DATA_DIR = path.resolve(
   process.env.OPERA_DATA_DIR ?? path.resolve(__dirname, "../../data"),
 );
 
-/** Port the local Express server listens on. */
-export const PORT = Number(process.env.OPERA_PORT ?? 3001);
+// Canonicalize once when the directory already exists (a previous run created
+// it): a data dir reached through a junction/subst drive would otherwise
+// lexical-prefix-match against realpath'd song/source paths and misclassify
+// backup payloads. A not-yet-created dir keeps its lexical form — db.ts
+// creates it before anything path-classifying runs.
+try {
+  DATA_DIR = fs.realpathSync(DATA_DIR);
+} catch {
+  /* fresh install — the lexical path is the truth until it exists */
+}
+
+/**
+ * Port the local Express server listens on. `0` is allowed (the desktop shell
+ * uses it to get a free port); anything else non-numeric or out of range is a
+ * boot-time configuration error with a message that names the variable.
+ */
+export const PORT = parsePort(process.env.OPERA_PORT ?? "3001");
+
+function parsePort(raw: string): number {
+  const n = Number(raw);
+  if (raw.trim() === "" || !Number.isInteger(n) || n < 0 || n > 65535) {
+    throw new Error(
+      `OPERA_PORT must be an integer between 0 and 65535 (got "${raw}").`,
+    );
+  }
+  return n;
+}
+
+/** True when `abs` resolves inside the app-owned data directory. */
+export function insideDataDir(abs: string): boolean {
+  const rel = path.relative(DATA_DIR, abs);
+  if (rel === "" || rel === "..") return false;
+  return !rel.startsWith(`..${path.sep}`) && !path.isAbsolute(rel);
+}
 
 /**
  * Host to bind. Loopback by default: the API has no authentication, so

@@ -308,6 +308,9 @@ export function NowPlayingPanel({ closing = false }: { closing?: boolean }) {
       </div>
       {menuPos && (
         <ContextMenu
+          // Remount per target so re-opening while a menu is closing gets a
+          // fresh instance instead of inheriting the exit animation.
+          key={`${menuPos.x}-${menuPos.y}`}
           x={menuPos.x}
           y={menuPos.y}
           items={folderMenuItems()}

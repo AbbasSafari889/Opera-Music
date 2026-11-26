@@ -1,6 +1,6 @@
 import fs from "node:fs";
 import path from "node:path";
-import { DATA } from "../config.js";
+import { DATA, insideDataDir } from "../config.js";
 import { getDb } from "../db.js";
 import { coverExtForMime } from "./metadataService.js";
 
@@ -21,6 +21,8 @@ const COVER_MIME_BY_EXT: Record<string, string> = {
   ".webp": "image/webp",
   ".gif": "image/gif",
   ".mp4": "video/mp4",
+  ".tiff": "image/tiff",
+  ".bmp": "image/bmp",
 };
 
 /** Content type for a cover file path (falls back to the mp4 flag). */
@@ -76,7 +78,9 @@ export function saveCover(
         : "SELECT cover_path FROM app_folders WHERE id = ?",
     )
     .get(id) as { cover_path: string | null } | undefined;
-  const prevAbs = prev?.cover_path ? path.join(DATA.dir, prev.cover_path) : null;
+  let prevAbs = prev?.cover_path ? path.join(DATA.dir, prev.cover_path) : null;
+  // Same jail as the delete below: an old row could carry a hostile path.
+  if (prevAbs && !insideDataDir(prevAbs)) prevAbs = null;
 
   fs.writeFileSync(absPath, bytes);
   const rel = coverRelPath(fileName);
@@ -116,11 +120,15 @@ export function saveFolderCover(folderId: number, bytes: Buffer, ext: string, vi
   return saveCover("folder", folderId, bytes, ext, video, true);
 }
 
-/** Delete a cover file by its relative path (no-op if absent). */
+/** Delete a cover file by its relative path (no-op if absent).
+ *  The path is DB-supplied — a tampered backup must not be able to make a
+ *  routine delete unlink a file outside the data dir. */
 export function deleteCover(relPath: string | null): void {
   if (!relPath) return;
+  const abs = path.join(DATA.dir, relPath);
+  if (!insideDataDir(abs)) return;
   try {
-    fs.unlinkSync(path.join(DATA.dir, relPath));
+    fs.unlinkSync(abs);
   } catch {
     /* not present — fine */
   }

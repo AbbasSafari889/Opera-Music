@@ -1136,14 +1136,18 @@ async function liveLayer(base, stub) {
     assert.equal(r.status, 206);
     assert.equal(r.headers.get("content-range"), `bytes 10-${fullSize - 1}/${fullSize}`);
   });
-  await expect("unsatisfiable / inverted / garbage ranges → 416; unknown id → 404", async () => {
+  await expect("unsatisfiable / inverted ranges → 416; garbage → 200 (RFC ignore); unknown id → 404", async () => {
     for (const h of [
       { Range: `bytes=${fullSize + 5}-` },
       { Range: "bytes=50-10" },
-      { Range: "bytes=abc" },
     ]) {
       const r = await fetch(audioUrl, { headers: h });
       assert.equal(r.status, 416, `${h.Range} got ${r.status}`);
+    }
+    // RFC 7233 §3.1: syntactically invalid / multi-range specs are ignored.
+    for (const h of [{ Range: "bytes=abc" }, { Range: "bytes=0-1,5-9" }, { Range: "items=0-1" }]) {
+      const r = await fetch(audioUrl, { headers: h });
+      assert.equal(r.status, 200, `${h.Range} got ${r.status}`);
     }
     assert.equal((await fetch(base + "/api/audio/99999")).status, 404);
   });

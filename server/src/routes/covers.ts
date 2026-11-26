@@ -5,13 +5,18 @@ import { handle, intParam, MAX_COVER_BYTES, readBodyLimited, streamFile } from "
 import { getSong } from "../services/libraryService.js";
 import { coverExtForMime } from "../services/metadataService.js";
 import { coverContentType, saveSongCover } from "../services/coverService.js";
-import { DATA } from "../config.js";
+import { DATA, insideDataDir } from "../config.js";
 
 export const coversRouter = Router();
 
 function resolveSongCoverAbs(song: { coverPath: string | null }): string | null {
   if (!song.coverPath) return null;
   const abs = path.join(DATA.dir, song.coverPath);
+  // cover_path comes from the database, which a restore installs wholesale —
+  // a tampered backup must not be able to point this route (or the deletes in
+  // coverService) at an arbitrary file outside the data dir. Legitimate
+  // covers always live under covers/.
+  if (!insideDataDir(abs)) return null;
   return fs.existsSync(abs) ? abs : null;
 }
 

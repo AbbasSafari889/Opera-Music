@@ -13,26 +13,33 @@ const VERSION = require(path.join(__dirname, "..", "package.json")).version;
 
 const root = path.resolve(__dirname, "..", "..");
 
-function rceditBin() {
-  return path.join(
-    root,
-    "node_modules",
-    "rcedit",
-    "bin",
-    process.arch === "x64" ? "rcedit-x64.exe" : `rcedit-${process.arch}.exe`,
-  );
+function rceditBin(contextArch) {
+  // rcedit 5.x ships only rcedit-x64.exe (plus a JS launcher); inventing
+  // rcedit-arm64.exe threw ENOENT and failed the whole pack on non-x64
+  // hosts. The TARGET binary decides: an x64 exe is edited with the x64
+  // tool regardless of the host, and any other target arch skips the embed
+  // with a loud warning instead of breaking the build.
+  if (contextArch !== "x64") return null;
+  return path.join(root, "node_modules", "rcedit", "bin", "rcedit-x64.exe");
 }
 
 exports.default = async function afterPack(context) {
-  const { appOutDir } = context;
+  const { appOutDir, arch } = context;
   const exe = path.join(appOutDir, `${APP_NAME}.exe`);
   const ico = path.join(root, "build", "icon.ico");
   if (!require("node:fs").existsSync(ico)) {
     console.warn("[after-pack] build/icon.ico missing — skipping icon embed");
     return;
   }
+  const bin = rceditBin(arch);
+  if (!bin) {
+    console.warn(
+      `[after-pack] rcedit supports x64 targets only — skipping icon/metadata embed for ${arch}`,
+    );
+    return;
+  }
   execFileSync(
-    rceditBin(),
+    bin,
     [
       exe,
       "--set-version-string", "ProductName", APP_NAME,

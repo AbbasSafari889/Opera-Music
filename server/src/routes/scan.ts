@@ -48,8 +48,15 @@ scanRouter.post(
     if (typeof dirPath !== "string" || !dirPath.trim()) {
       return res.status(400).json({ error: "A folder path is required" });
     }
-    // Validate early so a bad path is a 400 (client error), not a 500.
-    if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+    // Validate early so a bad path is a 400 (client error), not a 500 —
+    // including a stat that fails on an existing-but-locked path (EPERM).
+    let isDir = false;
+    try {
+      isDir = fs.statSync(dirPath).isDirectory();
+    } catch {
+      isDir = false;
+    }
+    if (!isDir) {
       return res.status(400).json({ error: `Not a readable directory: ${dirPath}` });
     }
     try {

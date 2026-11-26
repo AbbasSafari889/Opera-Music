@@ -56,12 +56,18 @@ export function useKeyboard(h: ShortcutHandlers): void {
       // App-wide: TAB must not move focus (owner request). This stops the
       // browser/Electron from focusing items and controls, so no focus ring or
       // focus-driven state can appear anywhere. Mouse/touch is untouched.
-      if (e.key === "Tab") {
+      // Typing fields keep native Tab: moving between the Settings form's
+      // inputs is regular text entry, and swallowing it there contradicts the
+      // hook's own "typing is always left alone" contract.
+      if (e.key === "Tab" && !isTyping(e.target) && !shortcutCapture) {
         e.preventDefault();
         return;
       }
       if (shortcutCapture) return;
       if (isTyping(e.target)) return;
+      // Holding a shortcut key fires OS auto-repeat (~30/s): next/prev used to
+      // rip through the queue and spam play history at that rate.
+      if (e.repeat) return;
       const combo = comboFromEvent(e);
       if (!combo) return;
 

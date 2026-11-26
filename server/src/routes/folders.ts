@@ -19,7 +19,7 @@ import {
 } from "../services/libraryService.js";
 import { coverExtForMime } from "../services/metadataService.js";
 import { coverContentType, saveFolderCover } from "../services/coverService.js";
-import { DATA } from "../config.js";
+import { DATA, insideDataDir } from "../config.js";
 
 export const foldersRouter = Router();
 
@@ -113,10 +113,15 @@ foldersRouter.post(
     }
     // Validate before touching SQLite: Number("abc") is NaN and an unknown id
     // trips the FK constraint, both of which used to surface as HTTP 500.
+    // Type-check BEFORE coercion — Number(true) === 1 must not silently
+    // create the folder under id 1.
     const rawParent = req.body?.parentId;
     let parentId: number | null = null;
     if (rawParent !== null && rawParent !== undefined) {
-      parentId = Number(rawParent);
+      if (typeof rawParent !== "number") {
+        return res.status(400).json({ error: "parentId must be an integer folder id or null" });
+      }
+      parentId = rawParent;
       if (!Number.isInteger(parentId) || parentId < 1) {
         return res.status(400).json({ error: "parentId must be an integer folder id or null" });
       }
@@ -181,14 +186,18 @@ foldersRouter.post(
 foldersRouter.post(
   "/move",
   handle(async (req, res) => {
-    const songId = Number(req.body?.songId);
-    if (!Number.isInteger(songId) || songId <= 0) {
+    // Booleans/strings must not coerce into ids (Number(true) === 1 accepted a
+    // "move to folder 1" that the caller never meant).
+    const rawSong = req.body?.songId;
+    if (typeof rawSong !== "number" || !Number.isInteger(rawSong) || rawSong <= 0) {
       return res.status(400).json({ error: "A valid songId is required" });
     }
-    const appFolderId =
-      req.body?.appFolderId === null || req.body?.appFolderId === undefined
-        ? null
-        : Number(req.body.appFolderId);
+    const songId = rawSong;
+    const rawFolder = req.body?.appFolderId;
+    if (rawFolder !== null && rawFolder !== undefined && typeof rawFolder !== "number") {
+      return res.status(400).json({ error: "A valid appFolderId is required" });
+    }
+    const appFolderId = (rawFolder ?? null) as number | null;
     if (appFolderId !== null && (!Number.isInteger(appFolderId) || appFolderId <= 0)) {
       return res.status(400).json({ error: "A valid appFolderId is required" });
     }
@@ -211,7 +220,11 @@ foldersRouter.get(
     const folder = getAppFolder(id);
     if (!folder?.coverPath) return res.status(404).json({ error: "No folder cover" });
     const abs = path.join(DATA.dir, folder.coverPath);
-    if (!fs.existsSync(abs)) return res.status(404).json({ error: "No folder cover" });
+    // cover_path is DB-supplied (a restore installs it wholesale) — jail it to
+    // the data dir exactly like the song-cover route.
+    if (!insideDataDir(abs) || !fs.existsSync(abs)) {
+      return res.status(404).json({ error: "No folder cover" });
+    }
     streamFile(req, res, abs, coverContentType(abs, folder.coverPath));
   }),
 );
