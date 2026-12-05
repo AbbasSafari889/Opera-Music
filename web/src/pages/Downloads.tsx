@@ -147,8 +147,20 @@ export function Downloads() {
   const previewReady = preview?.status === "ready";
   const previewInThisDraft =
     preview !== null && collection !== null && preview.url === url.trim();
+  const activeInThisDraft =
+    active !== null && collection !== null && active.url === url.trim();
 
   const progress = downloadProgress(active);
+  const unsavedDone = active?.job
+    ? active.job.tracks.filter(
+        (t) => t.status === "done" && active.selected.includes(t.id) && !active.savedIds.includes(t.id),
+      ).length
+    : 0;
+  const retryableCount = active?.job
+    ? active.job.tracks.filter(
+        (t) => (t.status === "cancelled" || t.status === "error") && active.selected.includes(t.id),
+      ).length
+    : 0;
 
   // Tracks the find phase could not locate: red, never selectable, excluded
   // from every download action. The rest are downloadable now (found) or will
@@ -157,9 +169,9 @@ export function Downloads() {
   const selectableCount = trackCount - missingCount;
   const nothingToDownload = collection !== null && trackCount > 0 && selectableCount === 0;
 
-  /** Combined row state: the download job if it covers this track, else preview. */
+  /** Combined row state: the download job if it covers this draft, else preview. */
   const stateOf = (id: string) =>
-    active?.job?.tracks.find((t) => t.id === id) ??
+    (activeInThisDraft ? active?.job?.tracks.find((t) => t.id === id) : undefined) ??
     (previewInThisDraft ? preview?.job?.tracks.find((t) => t.id === id) : undefined);
 
   // Engine status: fetched on mount AND after every resolve attempt. The
@@ -228,7 +240,18 @@ export function Downloads() {
     setTitle("");
     setArtist("");
     try {
-      const c = await api.dlResolve(link);
+      const raw = await api.dlResolve(link);
+      // Deduplicate repeated track IDs in a playlist so UI selection, React keys,
+      // and engine jobs.start() stay 1:1.
+      const seenIds = new Set<string>();
+      const c: DlCollection = {
+        ...raw,
+        tracks: raw.tracks.filter((t) => {
+          if (seenIds.has(t.id)) return false;
+          seenIds.add(t.id);
+          return true;
+        }),
+      };
       setCollection(c);
       // Missing tracks start (and stay) unselected — the checkbox is disabled
       // for them, so they can never ride along into a download.
@@ -332,7 +355,7 @@ export function Downloads() {
         setError("A title and an artist are required.");
         return;
       }
-      const edited = { ...collection, tracks: [{ ...track, title: t, artists: [a] }] };
+      const edited = { ...collection, name: t, owner: a, tracks: [{ ...track, title: t, artists: [a] }] };
       // The preview already fetched it — promote that file instead of
       // downloading a second copy.
       if (
@@ -532,7 +555,7 @@ export function Downloads() {
                   Pause
                 </button>
               )}
-              {(active.status === "paused" || active.status === "ready") && (
+              {(active.status === "paused" || active.status === "ready") && retryableCount > 0 && (
                 <button
                   type="button"
                   className="btn primary"
@@ -542,17 +565,15 @@ export function Downloads() {
                   Resume
                 </button>
               )}
-              {(active.status === "paused" || active.status === "ready") &&
-                progress.done > 0 &&
-                progress.done < progress.total && (
-                  <button
-                    type="button"
-                    className="btn ghost"
-                    onClick={() => downloads.saveNow()}
-                  >
-                    Save {progress.done} finished
-                  </button>
-                )}
+              {(active.status === "paused" || active.status === "ready") && unsavedDone > 0 && (
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => downloads.saveNow()}
+                >
+                  Save {unsavedDone} finished
+                </button>
+              )}
               {active.status !== "finalizing" && (
                 <button
                   type="button"
@@ -777,7 +798,7 @@ export function Downloads() {
                   {collection.tracks.map((t, i) => {
                     const st = stateOf(t.id);
                     const isChecked = selected.has(t.id);
-                    const isSaved = active?.savedIds.includes(t.id);
+                    const isSaved = activeInThisDraft && active?.savedIds.includes(t.id);
                     const missing = !!t.find_error;
                     return (
                       <li

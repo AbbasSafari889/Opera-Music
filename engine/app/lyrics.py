@@ -19,6 +19,7 @@ lyrics is unlikely to gain them within the hour, and there is no point paying
 a third party twice for the same nothing.
 """
 
+import html as html_lib
 import json
 import os
 import re
@@ -607,7 +608,9 @@ def _genius_lyrics_from_page(path: str) -> str | None:
     block = _find_lyrics_data(state)
     if block is None:
         return None
-    text = re.sub(r"<[^>]+>", "", block["body"].get("html") or "")
+    raw_html = block["body"].get("html") or ""
+    raw_html = re.sub(r"<br\s*/?>|</(?:p|div)>", "\n", raw_html, flags=re.IGNORECASE)
+    text = html_lib.unescape(re.sub(r"<[^>]+>", "", raw_html))
     text = re.sub(r"\n{3,}", "\n\n", text).strip()
     lines = [line for line in text.splitlines() if not _GENIUS_SONG_HEADER_RE.match(line.strip())]
     return "\n".join(lines).strip() or None

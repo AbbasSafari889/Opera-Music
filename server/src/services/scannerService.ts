@@ -48,7 +48,7 @@ function isDriveRoot(p: string): boolean {
 
 /** True when `p` is the user profile root directory. */
 function isUserHome(p: string): boolean {
-  return path.resolve(p).toLowerCase() === path.resolve(os.homedir()).toLowerCase();
+  return samePath(p, os.homedir());
 }
 
 /** Same directory identity, ignoring drive-letter case and symlinks/junctions. */
@@ -346,11 +346,21 @@ function isUnchanged(
   );
 }
 
-function walk(dir: string, out: string[], depth: number, stats: { depthCapped: boolean }): void {
+function walk(
+  dir: string,
+  out: string[],
+  depth: number,
+  stats: { depthCapped: boolean },
+  visited = new Set<string>(),
+): void {
   if (depth > MAX_DEPTH) {
     stats.depthCapped = true;
     return;
   }
+  const canon = canonicalPath(dir);
+  const visitKey = process.platform === "win32" ? canon.toLowerCase() : canon;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
   let entries;
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -379,7 +389,7 @@ function walk(dir: string, out: string[], depth: number, stats: { depthCapped: b
     }
 
     if (isDir) {
-      walk(full, out, depth + 1, stats);
+      walk(full, out, depth + 1, stats, visited);
     } else if (isFile && isAudioFile(entry.name)) {
       out.push(full);
     }
@@ -467,7 +477,7 @@ async function ingest(
         // upsert below refresh this row.
         deleteSong(dup.id);
       } else {
-        rebindSongPath(dup.id, filePath, fileName, folderId, size, contentHash, mtime, now);
+        rebindSongPath(dup.id, filePath, fileName, title, folderId, size, contentHash, mtime, now);
         counts.updated++;
         return;
       }
@@ -576,6 +586,7 @@ function rebindSongPath(
   id: number,
   filePath: string,
   fileName: string,
+  title: string,
   folderId: number,
   size: number,
   contentHash: string,
@@ -584,11 +595,13 @@ function rebindSongPath(
 ): void {
   getDb()
     .prepare(
-      `UPDATE songs SET file_path = ?, file_name = ?, folder_id = ?, size_bytes = ?,
+      `UPDATE songs SET file_path = ?, file_name = ?,
+         display_title = COALESCE(title_override, ?),
+         folder_id = ?, size_bytes = ?,
          content_hash = ?, file_mtime = ?, cover_checked = 1, updated_at = ?
        WHERE id = ?`,
     )
-    .run(filePath, fileName, folderId, size, contentHash, mtime, now, id);
+    .run(filePath, fileName, title, folderId, size, contentHash, mtime, now, id);
 }
 
 const countStmt = () => getDb().prepare("SELECT COUNT(*) AS n FROM songs");

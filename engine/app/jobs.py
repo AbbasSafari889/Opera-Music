@@ -340,10 +340,13 @@ def start(
         visitor=visitor,
     )
     # Two different tracks can share "Artist - Title" (playlist duplicates,
-    # remastered copies). Concurrent downloads to one filename truncate each
-    # other mid-conversion, so make every stem unique up front.
+    # remastered copies), or a playlist can repeat the exact same track.id.
+    # Deduplicate by track.id (keeping the first) so job.tracks never silently
+    # overwrites an earlier entry, and make every filename stem unique up front.
     used: set[str] = set()
     for track in tracks:
+        if track.id in job.tracks:
+            continue
         base = downloader.safe_filename(
             f"{', '.join(track.artists)} - {track.title}"
         )
@@ -373,9 +376,9 @@ def cancel(job: Job) -> int:
     "stop here", not "undo"; the finished songs stay downloadable until the
     sweeper takes them like any other job's.
     """
-    job.stopped.set()
     stopped = 0
     with job.lock:
+        job.stopped.set()
         for state in job.tracks.values():
             if state.status in SETTLED:
                 continue

@@ -198,7 +198,7 @@ export const api = {
       elapsedMs: number;
     }>(`/api/scan`, json("POST", { path }));
     // A scan can add songs and counts anywhere — refresh every view.
-    notify("songs");
+    notify("songs", { coversMayHaveChanged: true });
     notify("folders");
     return r;
   },
@@ -216,7 +216,7 @@ export const api = {
       totalSongs: number;
       elapsedMs: number;
     }>(`/api/scan/paths`, json("POST", { paths }));
-    notify("songs");
+    notify("songs", { coversMayHaveChanged: true });
     notify("folders");
     return r;
   },
@@ -271,7 +271,7 @@ export const api = {
     );
     // The server imported the file outside this client — tell the views here.
     if (r.songId) {
-      notify("songs");
+      notify("songs", { coversMayHaveChanged: true });
       notify("folders");
     }
     return r;

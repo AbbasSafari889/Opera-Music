@@ -923,7 +923,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
 @keyframes modal-rise { from { opacity: 0; transform: translateY(20px) scale(0.97); } to { opacity: 1; transform: none; } }
 @keyframes modal-fall { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(10px) scale(0.98); } }
 /* Modal keeps itself mounted for EXIT_MS so these can actually run. */
-.modal-backdrop.is-closing { animation: backdrop-out var(--dur-fast) var(--ease) both; }
+.modal-backdrop.is-closing { animation: backdrop-out var(--dur-fast) var(--ease) both; pointer-events: none; }
 .modal-backdrop.is-closing .modal { animation: modal-fall var(--dur-fast) var(--ease) both; }
 .modal-header { display: flex; align-items: center; justify-content: space-between; padding: 16px 22px; border-bottom: 1px solid var(--border); }
 .modal-header h3 { margin: 0; font-size: 20px; font-weight: 700; }
@@ -1126,7 +1126,7 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
 /* ==========================================================================
    Context menu (right-click) — portaled, viewport-clamped
    ========================================================================== */
-.ctx-menu.is-closing { animation: menu-out var(--dur-fast) var(--ease) both; }
+.ctx-menu.is-closing { animation: menu-out var(--dur-fast) var(--ease) both; pointer-events: none; }
 @keyframes menu-out { from { opacity: 1; transform: none; } to { opacity: 0; transform: translateY(-6px) scale(0.985); } }
 .ctx-menu {
   position: fixed;
@@ -1565,6 +1565,10 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
 }
 .dl-track:hover .no-num { opacity: 0; }
 .dl-track:hover .dl-play-hover { opacity: 1; pointer-events: auto; transform: scale(1); }
+@media (hover: none) {
+  .dl-track-no .no-num { opacity: 0; }
+  .dl-track-no .dl-play-hover { opacity: 1; pointer-events: auto; transform: scale(1); }
+}
 
 .dl-track-title { font-weight: 600; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: 1; }
 .dl-track-artist { color: var(--text-sub); max-width: 240px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex-shrink: 0; }

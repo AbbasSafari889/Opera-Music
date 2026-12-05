@@ -278,6 +278,8 @@ FunctionEnd
         Delete "$DataDir\engine-lyrics.db"
         Delete "$DataDir\engine-lyrics.db-wal"
         Delete "$DataDir\engine-lyrics.db-shm"
+        Delete "$DataDir\desktop-preferences.json"
+        Delete "$DataDir\desktop-preferences.json.tmp"
         RMDir /r "$DataDir\covers"
         RMDir /r "$DataDir\engine-venv"
         RMDir /r "$DataDir\unstream-jobs"

@@ -192,9 +192,10 @@ def _ffmpeg_convert(source: Path, mp3: Path, bitrate: str = DEFAULT_QUALITY) -> 
     )
 
 
-def _downloaded_audio(dest: Path) -> Path | None:
+def _downloaded_audio(dest: Path, *, include_mp3: bool = False) -> Path | None:
     """The largest raw audio file yt-dlp left behind for this stem."""
-    files = [p for p in _sibling_outputs(dest) if p.suffix.lower() in _AUDIO_EXTS]
+    exts = _AUDIO_EXTS | {".mp3"} if include_mp3 else _AUDIO_EXTS
+    files = [p for p in _sibling_outputs(dest) if p.suffix.lower() in exts]
     return max(files, key=lambda p: p.stat().st_size) if files else None
 
 
@@ -212,10 +213,10 @@ def _keep_original(dest: Path) -> Path:
         audio track *is* the song — dropping the picture keeps the music and
         names the file honestly (.m4a) instead of shipping a video clip.
 
-    A real m4a/opus/ogg/aac/flac stream is already pure audio and is returned
-    untouched.
+    A real m4a/opus/ogg/aac/flac/mp3 stream is already pure audio and is
+    returned untouched.
     """
-    source = _downloaded_audio(dest)
+    source = _downloaded_audio(dest, include_mp3=True)
     if source is None:
         raise DownloadError("no audio file was produced")
     suffix = source.suffix.lower()
@@ -561,8 +562,12 @@ def download_track(
     bot_checked = False
     for attempt in range(attempts):
         if attempt:
+            _stop_if_cancelled(should_cancel)
             on_progress("retrying", 0.0)
-            time.sleep(2 * attempt)
+            deadline = time.monotonic() + 2 * attempt
+            while time.monotonic() < deadline:
+                _stop_if_cancelled(should_cancel)
+                time.sleep(min(0.25, max(0.0, deadline - time.monotonic())))
         url = None
         try:
             # Inside the try, so a cancellation between attempts leaves through

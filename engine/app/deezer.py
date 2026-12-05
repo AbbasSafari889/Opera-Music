@@ -27,10 +27,7 @@ def is_deezer_url(url: str) -> bool:
     return _URL_RE.search(url) is not None
 
 
-def _get(path: str, **params) -> dict:
-    url = f"{_API}{path}"
-    if params:
-        url += "?" + urlencode(params)
+def _get_url(url: str) -> dict:
     try:
         with urlopen(Request(url), timeout=15) as resp:
             data = json.loads(resp.read().decode("utf-8"))
@@ -45,6 +42,13 @@ def _get(path: str, **params) -> dict:
         message = data["error"].get("message", "unknown error")
         raise ProviderError(f"Deezer API error: {message}")
     return data
+
+
+def _get(path: str, **params) -> dict:
+    url = f"{_API}{path}"
+    if params:
+        url += "?" + urlencode(params)
+    return _get_url(url)
 
 
 def _track_result(item: dict) -> SearchResult:
@@ -153,8 +157,10 @@ def artist(artist_id: str) -> dict:
     page = albums_f.result()
     items = list(page.get("data") or [])
     next_url = page.get("next")
-    while next_url:
-        page = json.loads(urlopen(Request(next_url), timeout=15).read().decode())
+    seen_urls: set[str] = set()
+    while next_url and next_url not in seen_urls:
+        seen_urls.add(next_url)
+        page = _get_url(next_url)
         items.extend(page.get("data") or [])
         next_url = page.get("next")
     items.sort(key=lambda i: i.get("release_date") or "", reverse=True)
@@ -225,8 +231,10 @@ def resolve(url: str) -> Collection:
     tracks_page = playlist.get("tracks") or {}
     items = list(tracks_page.get("data") or [])
     next_url = tracks_page.get("next")
-    while next_url:
-        page = json.loads(urlopen(Request(next_url), timeout=15).read().decode())
+    seen_urls: set[str] = set()
+    while next_url and next_url not in seen_urls:
+        seen_urls.add(next_url)
+        page = _get_url(next_url)
         items.extend(page.get("data") or [])
         next_url = page.get("next")
     tracks = [_track_from_api(item, cover_url=cover) for item in items]

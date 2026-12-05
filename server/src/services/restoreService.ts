@@ -183,8 +183,22 @@ function isInside(p: string, dir: string): boolean {
 
 /** Every regular file under `dir`, recursively (symlinks and dot-dirs skipped —
  *  same policy as the scanner). Audio and its sidecars are selected later. */
-function walkBackupFiles(dir: string, out: string[], depth = 0): void {
+function walkBackupFiles(
+  dir: string,
+  out: string[],
+  depth = 0,
+  visited = new Set<string>(),
+): void {
   if (depth > 16) return;
+  let canonDir: string;
+  try {
+    canonDir = fs.realpathSync(dir);
+  } catch {
+    canonDir = path.resolve(dir);
+  }
+  const visitKey = process.platform === "win32" ? canonDir.toLowerCase() : canonDir;
+  if (visited.has(visitKey)) return;
+  visited.add(visitKey);
   let entries: fs.Dirent[];
   try {
     entries = fs.readdirSync(dir, { withFileTypes: true });
@@ -203,7 +217,7 @@ function walkBackupFiles(dir: string, out: string[], depth = 0): void {
     // link as neither file nor dir): symlinked music is common, and skipping
     // it silently produced backups that omitted songs the library DOES list.
     // The pushed path stays lexical (under `dir`), so zip names never escape
-    // their prefix; depth caps any loop.
+    // their prefix; depth + visited cap any loop.
     let isDir = entry.isDirectory();
     let isFile = entry.isFile();
     if (entry.isSymbolicLink()) {
@@ -216,7 +230,7 @@ function walkBackupFiles(dir: string, out: string[], depth = 0): void {
       }
     }
     if (isDir) {
-      if (!entry.name.startsWith(".")) walkBackupFiles(full, out, depth + 1);
+      if (!entry.name.startsWith(".")) walkBackupFiles(full, out, depth + 1, visited);
     } else if (isFile) {
       out.push(full);
     }
@@ -453,6 +467,13 @@ async function applyScope(
         `DELETE FROM app_folders WHERE id NOT IN (${keepList.map(() => "?").join(",")})`,
       )
       .run(...keepList);
+    // Prune music_folders not referenced by any surviving song so scoped backups
+    // never walk or create empty unrelated external folders on restore.
+    snap
+      .prepare(
+        "DELETE FROM music_folders WHERE id NOT IN (SELECT DISTINCT folder_id FROM songs WHERE folder_id IS NOT NULL)",
+      )
+      .run();
 
     const fileRows = snap.prepare("SELECT file_path FROM songs").all() as Array<{
       file_path: string;
@@ -1121,19 +1142,29 @@ async function receiveZip(req: Request): Promise<string> {
     const out = fs.createWriteStream(tmp);
     let size = 0;
     let discard = false; // over cap or disk error: stop WRITING, keep draining
-    const fail = (message: string, status = 400) => {
-      discard = true;
-      req.resume();
+    let settled = false;
+    const removeTmp = () => {
       try {
-        out.destroy();
         fs.rmSync(tmp, { force: true });
       } catch {
-        /* best-effort */
+        /* Windows may hold the handle briefly; boot sweeper collects if needed */
+      }
+    };
+    const fail = (message: string, status = 400) => {
+      if (settled) return;
+      settled = true;
+      discard = true;
+      req.resume();
+      if (!out.closed && !out.destroyed) {
+        out.once("close", removeTmp);
+        out.destroy();
+      } else {
+        removeTmp();
       }
       reject(new RestoreError(message, status));
     };
     req.on("data", (chunk: Buffer) => {
-      if (discard) return;
+      if (discard || settled) return;
       size += chunk.length;
       if (size > MAX_RESTORE_BYTES) {
         discard = true;
@@ -1145,9 +1176,15 @@ async function receiveZip(req: Request): Promise<string> {
       }
     });
     req.on("end", () => {
+      if (settled) return;
+      if (discard || out.destroyed) {
+        fail("The backup is larger than 64 GB.", 413);
+        return;
+      }
       out.end(() => {
-        if (discard) fail("The backup is larger than 64 GB.", 413);
-        else resolve();
+        if (settled) return;
+        settled = true;
+        resolve();
       });
     });
     req.on("error", (e: Error) => fail(`Upload failed: ${e.message}`));
@@ -1155,7 +1192,6 @@ async function receiveZip(req: Request): Promise<string> {
       if (!req.readableEnded) fail("The upload was interrupted.");
     });
     out.on("error", (e: NodeJS.ErrnoException) => {
-      discard = true;
       // A server-side storage failure (disk full, permission) is not the
       // client's fault — 500, not 400.
       fail(`Could not store the upload: ${e.message}`, 500);
@@ -1344,10 +1380,14 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
 }
 
 function remapBackupPaths(manifest: BackupManifest): number {
+  const stripTrailing = (p: string): string => {
+    if (p.length <= 1 || /^[A-Za-z]:[\\/]?$/.test(p)) return p;
+    return p.replace(/[\\/]+$/, "");
+  };
   const mappings = [
-    ...(manifest.dataDir ? [{ from: manifest.dataDir, to: DATA.dir }] : []),
+    ...(manifest.dataDir ? [{ from: stripTrailing(manifest.dataDir), to: DATA.dir }] : []),
     ...(manifest.external ?? []).map(({ from, as }) => ({
-      from,
+      from: stripTrailing(from),
       to: path.join(DATA.dir, sanitizeName(as)),
     })),
   ]
@@ -1357,9 +1397,9 @@ function remapBackupPaths(manifest: BackupManifest): number {
   const claim = (value: string): string | null => {
     for (const { from, to } of mappings) {
       const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(from);
-      const source = windows ? from.replace(/\\/g, "/").toLowerCase() : from;
+      const source = windows ? from.replace(/\\/g, "/").toLowerCase() : from.replace(/\/+$/, "");
       const candidate = windows ? value.replace(/\\/g, "/").toLowerCase() : value;
-      if (candidate === source) return to;
+      if (candidate === source || candidate === `${source}/`) return to;
       if (!candidate.startsWith(`${source}/`)) continue;
       const tail = value.slice(from.length + 1);
       const dest = path.resolve(to, windows ? tail.replace(/\\/g, "/") : tail);
@@ -1373,19 +1413,27 @@ function remapBackupPaths(manifest: BackupManifest): number {
   db.exec("BEGIN");
   try {
     const songs = db.prepare("SELECT id, file_path AS path FROM songs").all() as Array<{ id: number; path: string }>;
+    const seenSongPaths = new Set(songs.map((s) => s.path));
     const setSong = db.prepare("UPDATE songs SET file_path = ? WHERE id = ?");
     for (const row of songs) {
       const next = claim(row.path);
-      if (next !== null && next !== row.path) {
+      if (next !== null && next !== row.path && !seenSongPaths.has(next)) {
+        seenSongPaths.delete(row.path);
+        seenSongPaths.add(next);
         setSong.run(next, row.id);
         remapped += 1;
       }
     }
     const folders = db.prepare("SELECT id, path FROM music_folders").all() as Array<{ id: number; path: string }>;
+    const seenFolderPaths = new Set(folders.map((f) => f.path));
     const setFolder = db.prepare("UPDATE music_folders SET path = ? WHERE id = ?");
     for (const row of folders) {
       const next = claim(row.path);
-      if (next !== null && next !== row.path) setFolder.run(next, row.id);
+      if (next !== null && next !== row.path && !seenFolderPaths.has(next)) {
+        seenFolderPaths.delete(row.path);
+        seenFolderPaths.add(next);
+        setFolder.run(next, row.id);
+      }
     }
     const settings = getSettings();
     if (typeof settings.scanDir === "string" && settings.scanDir) {

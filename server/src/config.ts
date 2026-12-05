@@ -19,9 +19,10 @@ let DATA_DIR = path.resolve(
 // backup payloads. A not-yet-created dir keeps its lexical form — db.ts
 // creates it before anything path-classifying runs.
 try {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
   DATA_DIR = fs.realpathSync(DATA_DIR);
 } catch {
-  /* fresh install — the lexical path is the truth until it exists */
+  /* unwritable path — leave lexical so db.ts surfaces the error */
 }
 
 /**

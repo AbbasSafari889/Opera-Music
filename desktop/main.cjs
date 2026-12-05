@@ -87,6 +87,7 @@ let mainWindow = null;
 let tray = null;
 let serverProc = null;
 let appOrigin = "";
+let prevAppOrigin = "";
 let quitting = false;
 let nowPlayingTitle = APP_NAME;
 let isPlaying = false;
@@ -175,12 +176,17 @@ function startServer() {
       restarts = 0;
       const port = Number(m[1]);
       const url = `http://127.0.0.1:${port}`;
+      if (appOrigin && appOrigin !== url) prevAppOrigin = appOrigin;
       appOrigin = url;
       console.log(`[desktop] server ready on ${url}`);
       // On a restart the port differs (PORT=0), so point the existing window at
       // the new instance rather than opening a second window/tray.
-      if (mainWindow && !mainWindow.isDestroyed()) mainWindow.loadURL(url);
-      else openWindow(port);
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        mainWindow.webContents.once("did-finish-load", () => {
+          prevAppOrigin = "";
+        });
+        mainWindow.loadURL(url);
+      } else openWindow(port);
     }
     // Cap UNCONDITIONALLY: a server that never prints the ready line — or
     // simply keeps logging after it — grew this buffer without bound (the old
@@ -262,7 +268,7 @@ function saveWindowState(immediate = false) {
   const write = () => {
     stateSaveTimer = null;
     try {
-      const b = mainWindow.getBounds();
+      const b = mainWindow.getNormalBounds();
       const st = { ...b, maximized: mainWindow.isMaximized() };
       fs.mkdirSync(path.dirname(windowStateFile()), { recursive: true });
       fs.writeFileSync(windowStateFile(), JSON.stringify(st));
@@ -402,18 +408,19 @@ function brandIconPath() {
 // ---------------------------------------------------------------------------
 // Renderer bridge (lesson 9): now-playing state flows renderer -> tray.
 // ---------------------------------------------------------------------------
-function isAppUrl(url) {
+function isAppUrl(url, allowPrevOrigin = false) {
   try {
-    return new URL(url).origin === appOrigin;
+    const origin = new URL(url).origin;
+    return origin === appOrigin || (allowPrevOrigin && !!prevAppOrigin && origin === prevAppOrigin);
   } catch {
     return false;
   }
 }
 
-function isAppFrame(event) {
+function isAppFrame(event, allowPrevOrigin = false) {
   return event.sender === mainWindow?.webContents &&
     event.senderFrame === event.sender.mainFrame &&
-    isAppUrl(event.senderFrame.url);
+    isAppUrl(event.senderFrame.url, allowPrevOrigin);
 }
 
 // The server gets a new HTTP origin at each start, so renderer localStorage
@@ -440,7 +447,7 @@ ipcMain.on("app:read-preferences", (event) => {
 });
 
 ipcMain.on("app:write-preference", (event, key, value) => {
-  if (!isAppFrame(event) || !prefsKeys.has(key) || !prefs ||
+  if (!isAppFrame(event, true) || !prefsKeys.has(key) || !prefs ||
       (value !== null && (typeof value !== "string" || value.length > 524288))) return;
   if (value === null) delete prefs[key];
   else prefs[key] = value;
@@ -467,12 +474,16 @@ ipcMain.on("tray:now-playing", (event, payload) => {
   if (changed) setMediaKeys(isPlaying);
 });
 
-ipcMain.handle("app:get-data-dir", () => DATA_DIR);
+ipcMain.handle("app:get-data-dir", (event) => {
+  if (!isAppFrame(event)) return null;
+  return DATA_DIR;
+});
 
 // ---------------------------------------------------------------------------
 // Launch-at-login (Windows startup) — toggled from Settings → Startup.
 // ---------------------------------------------------------------------------
-ipcMain.handle("app:get-startup", () => {
+ipcMain.handle("app:get-startup", (event) => {
+  if (!isAppFrame(event)) return false;
   try {
     return !!app.getLoginItemSettings().openAtLogin;
   } catch {
@@ -480,7 +491,8 @@ ipcMain.handle("app:get-startup", () => {
   }
 });
 
-ipcMain.handle("app:set-startup", (_e, enabled) => {
+ipcMain.handle("app:set-startup", (event, enabled) => {
+  if (!isAppFrame(event)) return false;
   try {
     app.setLoginItemSettings({
       openAtLogin: !!enabled,
@@ -499,7 +511,8 @@ ipcMain.handle("app:set-startup", (_e, enabled) => {
 // ---------------------------------------------------------------------------
 // Native folder picker (Settings → Browse…) and Explorer reveal.
 // ---------------------------------------------------------------------------
-ipcMain.handle("app:pick-folder", async () => {
+ipcMain.handle("app:pick-folder", async (event) => {
+  if (!isAppFrame(event)) return null;
   const win = mainWindow && !mainWindow.isDestroyed() ? mainWindow : undefined;
   const opts = {
     title: "Choose a music folder",
@@ -510,7 +523,8 @@ ipcMain.handle("app:pick-folder", async () => {
   return res.filePaths[0];
 });
 
-ipcMain.handle("app:reveal-path", (_e, target) => {
+ipcMain.handle("app:reveal-path", (event, target) => {
+  if (!isAppFrame(event)) return;
   if (typeof target === "string" && target.trim()) shell.showItemInFolder(target);
 });
 

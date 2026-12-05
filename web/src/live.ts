@@ -19,12 +19,16 @@ export interface CoverChange {
   id: number;
 }
 
+export interface SongsChange {
+  coversMayHaveChanged?: boolean;
+}
+
 /** Carries the toggled song so listeners (the queue) can patch in place. */
 export interface FavoriteChange {
   song: import("./types").Song;
 }
 
-export function notify(kind: LiveKind, detail?: CoverChange | FavoriteChange): void {
+export function notify(kind: LiveKind, detail?: CoverChange | FavoriteChange | SongsChange): void {
   bus.dispatchEvent(new CustomEvent(kind, { detail }));
 }
 
@@ -34,7 +38,7 @@ function subscribe<T>(kind: LiveKind, fn: (detail: T) => void): () => void {
   return () => bus.removeEventListener(kind, handler);
 }
 
-export const onSongs = (fn: () => void) => subscribe("songs", fn);
+export const onSongs = (fn: (d?: SongsChange) => void) => subscribe("songs", fn);
 export const onFolders = (fn: () => void) => subscribe("folders", fn);
 export const onCovers = (fn: (d: CoverChange | undefined) => void) => subscribe("covers", fn);
 /** A favorite was toggled anywhere — carries the updated song when known. */

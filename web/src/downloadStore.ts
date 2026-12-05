@@ -76,6 +76,9 @@ let state: StoreState = { active: null, preview: null, restoring: true };
 const listeners = new Set<() => void>();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let previewTimer: ReturnType<typeof setInterval> | null = null;
+let ownerLockHeld = false;
+let releaseOwnerLock: (() => void) | null = null;
+let ownerLockAcquiring = false;
 let restoreStarted = false;
 let starting = false;
 let resumingJob: string | null = null;
@@ -160,6 +163,28 @@ function stopPoll(): void {
     clearInterval(pollTimer);
     pollTimer = null;
   }
+  ownerLockHeld = false;
+  if (releaseOwnerLock) {
+    releaseOwnerLock();
+    releaseOwnerLock = null;
+  }
+}
+
+function tryAcquireOwnerLock(): void {
+  if (ownerLockHeld || ownerLockAcquiring || !navigator.locks) return;
+  ownerLockAcquiring = true;
+  void navigator.locks
+    .request("opera-download-owner", { ifAvailable: true }, (lock) => {
+      ownerLockAcquiring = false;
+      if (!lock) return;
+      ownerLockHeld = true;
+      return new Promise<void>((resolve) => {
+        releaseOwnerLock = resolve;
+      });
+    })
+    .catch(() => {
+      ownerLockAcquiring = false;
+    });
 }
 
 function ensurePolling(): void {
@@ -172,39 +197,30 @@ function ensurePolling(): void {
   // genuinely forgotten gets the terminal treatment below.
   let failures = 0;
   let lastMirrorWrite = 0;
+  tryAcquireOwnerLock();
   pollTimer = setInterval(async () => {
     const a = state.active;
     if (!a || a.status !== "fetching") {
       stopPoll();
       return;
     }
-    // Cross-tab ownership: every tab restores the same persisted job and
-    // started its own interval. Without arbitration, a mirror tab's three
-    // transient failures used to persist "paused" and stall the OWNER's live
-    // download (its own poller stopped adopting state). Only the tab holding
-    // this Web Lock polls and persists failures; mirrors stay read-only.
-    if (!navigator.locks) {
+    // Cross-tab ownership: hold ONE persistent Web Lock for the lifetime of
+    // polling in the owning tab. Mirror tabs stay read-only and only take over
+    // if the owning tab closes and releases its lock.
+    if (!navigator.locks || ownerLockHeld) {
       await pollOnce(a.jobId);
       return;
     }
-    const own = await navigator.locks
-          .request("opera-download-owner", { ifAvailable: true }, async (lock) => {
-            if (!lock) return false;
-            await pollOnce(a.jobId);
-            return true;
-          })
-          .catch(() => false);
-    if (!own) {
-      // A mirror tab: give its UI periodic progress from the owner's writes —
-      // poll ticks skip the persist, so write every few seconds instead.
-      if (Date.now() - lastMirrorWrite > 4000) {
-        lastMirrorWrite = Date.now();
-        try {
-          const job = await api.dlJob(a.jobId);
-          if (state.active?.jobId === a.jobId) setActive({ job }, false);
-        } catch {
-          /* owner reports engine loss */
-        }
+    tryAcquireOwnerLock();
+    // A mirror tab: give its UI periodic progress from the owner's writes —
+    // poll ticks skip the persist, so refresh read-only every few seconds.
+    if (Date.now() - lastMirrorWrite > 4000) {
+      lastMirrorWrite = Date.now();
+      try {
+        const job = await api.dlJob(a.jobId);
+        if (state.active?.jobId === a.jobId) setActive({ job }, false);
+      } catch {
+        /* owner reports engine loss */
       }
     }
   }, interval);
@@ -729,6 +745,11 @@ export const downloads = {
     if (!p || p.status !== "ready" || !p.job) return false;
     const doneIds = p.job.tracks.filter((t) => t.status === "done").map((t) => t.id);
     if (doneIds.length === 0) return false;
+    if (cur && cur.jobId !== p.jobId) {
+      void api.dlDiscard(cur.jobId).catch(() => undefined);
+      folderCover.delete(cur.jobId);
+      songCover.delete(cur.jobId);
+    }
     stopPreviewPoll();
     emit({
       preview: null,

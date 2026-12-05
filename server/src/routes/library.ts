@@ -20,17 +20,24 @@ libraryRouter.get(
   "/",
   handle(async (req, res) => {
     const { search, favoriteOnly, appFolderId, order, count } = req.query;
+    let parsedFolderId: number | null | undefined;
+    if (appFolderId !== undefined) {
+      if (appFolderId === "null") {
+        parsedFolderId = null;
+      } else {
+        const n = num(appFolderId as string);
+        if (n === undefined || !Number.isInteger(n) || n < 1) {
+          return res.status(400).json({ error: "Invalid appFolderId" });
+        }
+        parsedFolderId = n;
+      }
+    }
     const filters: SongFilters = {
       search: typeof search === "string" ? search : undefined,
       favoriteOnly: favoriteOnly === "1" || favoriteOnly === "true",
       // "null" explicitly means the "unorganized" filter (app_folder_id IS NULL);
       // absent means no folder filter at all.
-      appFolderId:
-        appFolderId === undefined
-          ? undefined
-          : appFolderId === "null"
-            ? null
-            : num(appFolderId as string),
+      appFolderId: parsedFolderId,
       order:
         order === "manual" || order === "recent" || order === "played" || order === "plays"
           ? order

@@ -60,6 +60,8 @@ export function SongList({
   const dragIdRef = useRef<number | null>(null);
   const droppedRef = useRef(false);
   const orderAtStartRef = useRef<Song[] | null>(null);
+  const latestOrderRef = useRef<Song[]>(songs);
+  latestOrderRef.current = songs;
 
   const mutate = (updated: Song) =>
     setSongs((prev) => prev.map((s) => (s.id === updated.id ? updated : s)));
@@ -140,6 +142,18 @@ export function SongList({
     updateRange();
   }, [songs, updateRange]);
 
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    if (typeof ResizeObserver === "function") {
+      const ro = new ResizeObserver(() => updateRange());
+      ro.observe(el);
+      return () => ro.disconnect();
+    }
+    window.addEventListener("resize", updateRange);
+    return () => window.removeEventListener("resize", updateRange);
+  }, [updateRange]);
+
   // One rAF per frame at most: handleScroll used to setState on every scroll
   // event, which re-rendered the whole list during fast scrolling.
   const rafRef = useRef<number | null>(null);
@@ -166,26 +180,26 @@ export function SongList({
   const handleRowDragStart = (e: React.DragEvent, song: Song) => {
     dragIdRef.current = song.id;
     droppedRef.current = false;
-    orderAtStartRef.current = songs;
+    orderAtStartRef.current = reorderable ? songs : null;
     startSongDrag(e, song);
   };
 
   const handleRowDragOver = (e: React.DragEvent, index: number) => {
     const fromId = dragIdRef.current;
     if (fromId === null) return;
-    const from = songs.findIndex((s) => s.id === fromId);
-    if (from < 0) return;
     // ALWAYS accept the drop for our own drag, even when the pointer has
     // settled (from === index): the LAST dragover before mouseup decides
     // droppability, so skipping preventDefault on the settled row made the
     // drop fire never and the reorder silently snapped back.
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
-    if (from === index) return;
     setSongs((prev) => {
+      const from = prev.findIndex((s) => s.id === fromId);
+      if (from < 0 || from === index) return prev;
       const arr = [...prev];
       const [moved] = arr.splice(from, 1);
       arr.splice(index, 0, moved);
+      latestOrderRef.current = arr;
       return arr;
     });
   };
@@ -198,15 +212,14 @@ export function SongList({
     if (dragIdRef.current === null) return;
     droppedRef.current = true;
     dragIdRef.current = null;
-    // `songs` is the post-dragover array: React has re-rendered after each move.
-    onReorder?.(songs.map((s) => s.id));
+    onReorder?.(latestOrderRef.current.map((s) => s.id));
   };
 
   const handleRowDragEnd = () => {
     // Dropped somewhere that isn't a row (or cancelled): the local reorder was
     // never persisted, so restore what the server actually has. Previously the
     // list just kept a phantom order until the next refetch.
-    if (!droppedRef.current && orderAtStartRef.current) {
+    if (reorderable && !droppedRef.current && orderAtStartRef.current) {
       setSongs(orderAtStartRef.current);
     }
     dragIdRef.current = null;
@@ -259,7 +272,7 @@ export function SongList({
               onDragStart={(e) => handleRowDragStart(e, song)}
               onDragOver={reorderable ? (e) => handleRowDragOver(e, index) : undefined}
               onDrop={reorderable ? handleRowDrop : undefined}
-              onDragEnd={reorderable ? handleRowDragEnd : undefined}
+              onDragEnd={handleRowDragEnd}
               onPlay={() => playSong(song, songs)}
               onToggle={togglePlay}
               onFavorite={() => void onFavorite(song)}
@@ -500,10 +513,10 @@ function EditSongModal({ song, onClose, onSave, onCoverSaved }: EditSongModalPro
     try {
       // CoverArt subscribes to the live bus — the new artwork appears everywhere
       // (this modal, the row, the player, cards) without any manual cache key.
-      const { coverVideo } = await api.uploadCover(song.id, file, file.type);
+      const { coverPath, coverVideo } = await api.uploadCover(song.id, file, file.type);
       // ONLY the cover field: pushing the form's draft title/artist/album into
       // the row/queue made unsaved edits look committed (until a refetch).
-      onCoverSaved({ ...song, coverVideo: coverVideo ? 1 : 0 });
+      onCoverSaved({ ...song, coverPath, coverModified: 1, coverVideo: coverVideo ? 1 : 0 });
     } catch (e) {
       toast(`Cover upload failed: ${e instanceof Error ? e.message : String(e)}`, "error");
     }

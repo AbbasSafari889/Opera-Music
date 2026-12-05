@@ -105,7 +105,11 @@ export function Folders() {
   const [renameValue, setRenameValue] = useState("");
 
   const refreshTree = useCallback(
-    () => api.getFolderTree().then(({ tree }) => setRoots(tree)),
+    () =>
+      api
+        .getFolderTree()
+        .then(({ tree }) => setRoots(tree))
+        .catch(() => undefined),
     [],
   );
 
@@ -180,14 +184,24 @@ export function Folders() {
   // For the collection view, load breadcrumb path + child folders.
   useEffect(() => {
     if (view.kind !== "folder") return;
-    // Drop the PREVIOUS folder's chain immediately: rendering it under the
-    // new title offered ancestor links into unrelated folders.
+    // Drop the PREVIOUS folder's chain and children immediately: rendering them
+    // under the new title offered links into unrelated folders.
+    let cancelled = false;
     setPath([]);
+    setChildren([]);
     const load = () => {
-      api.getFolderPath(view.id).then(({ path }) => setPath(path)).catch(() => setPath([]));
+      api
+        .getFolderPath(view.id)
+        .then(({ path }) => {
+          if (!cancelled) setPath(path);
+        })
+        .catch(() => {
+          if (!cancelled) setPath([]);
+        });
       api
         .listFolderChildren(view.id)
         .then(({ folders }) => {
+          if (cancelled) return;
           setChildren(folders);
           // The OPEN folder needs its collage sample too — it only used to be
           // fetched while it sat in a grid as a root/child card, so a coverless
@@ -197,7 +211,11 @@ export function Folders() {
         .catch(() => undefined);
     };
     load();
-    return onFolders(load);
+    const off = onFolders(load);
+    return () => {
+      cancelled = true;
+      off();
+    };
   }, [view, loadCollages]);
 
   const folderQuery = useMemo(() => {

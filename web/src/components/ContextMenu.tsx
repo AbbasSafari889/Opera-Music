@@ -173,6 +173,7 @@ export function ContextMenu({ x, y, items, onClose, anchorRef }: ContextMenuProp
             className={`ctx-item ${item.danger ? "danger" : ""} ${item.checked ? "checked" : ""}`}
             title={item.label}
             onClick={() => {
+              if (exiting) return;
               requestClose();
               item.onClick();
             }}

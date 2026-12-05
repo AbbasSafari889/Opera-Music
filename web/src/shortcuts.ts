@@ -48,7 +48,7 @@ export function comboFromEvent(e: KeyboardEvent): string {
   let key = e.key;
   if (key === " ") {
     key = "Space";
-  } else if ((e.ctrlKey || e.metaKey || e.altKey) && e.code && e.code.startsWith("Key")) {
+  } else if (e.code && e.code.startsWith("Key")) {
     // Layout-independent letter: on non-Latin layouts e.code resolves the physical key
     key = e.code.slice(3).toUpperCase();
   } else if (key.length === 1) {

@@ -288,7 +288,22 @@ export async function discardJob(jobId: string): Promise<void> {
       norm(abs) !== norm(UNSTREAM_JOBS_DIR) &&
       fs.existsSync(abs)
     ) {
-      fs.rmSync(abs, { recursive: true, force: true });
+      for (let attempt = 0; attempt < 4; attempt++) {
+        try {
+          fs.rmSync(abs, { recursive: true, force: true });
+          break;
+        } catch (err) {
+          if (attempt === 3) {
+            console.warn(
+              "[download] could not remove staging dir (TTL sweeper will collect it):",
+              abs,
+              err,
+            );
+            break;
+          }
+          await new Promise((r) => setTimeout(r, 150 * (attempt + 1)));
+        }
+      }
     }
   }
 }

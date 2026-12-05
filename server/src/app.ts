@@ -1,7 +1,7 @@
 import express from "express";
 import fs from "node:fs";
 import path from "node:path";
-import { DATA, HOST, insideDataDir, WEB_DIR } from "./config.js";
+import { DATA, HOST, WEB_DIR } from "./config.js";
 import { libraryRouter } from "./routes/library.js";
 import { favoritesRouter } from "./routes/favorites.js";
 import { foldersRouter } from "./routes/folders.js";
@@ -74,8 +74,13 @@ export function createApp(): express.Express {
   // server by an IP literal, by the machine's own name (with any suffix,
   // e.g. `mypc.local`), or by loopback — anything else never names this host.
   const machine = os.hostname().toLowerCase();
+  const bareIp = (name: string): string =>
+    name.startsWith("[") && name.endsWith("]") ? name.slice(1, -1) : name;
   const hostIsLocal = (name: string): boolean =>
-    LOOPBACK_HOSTS.has(name) || net.isIP(name) !== 0 || name === machine || name.endsWith(`.${machine}`);
+    LOOPBACK_HOSTS.has(name) ||
+    net.isIP(bareIp(name)) !== 0 ||
+    name === machine ||
+    name.startsWith(`${machine}.`);
   app.use((req, res, next) => {
     const host = hostnameOf(req.headers.host);
     // A request with no readable Host (HTTP/1.0, a proxy) is refused on the
@@ -99,9 +104,7 @@ export function createApp(): express.Express {
       }
       if (
         !originHost ||
-        (!LOOPBACK_HOSTS.has(originHost) &&
-          originHost !== host &&
-          !(originHost === "localhost" || originHost === "127.0.0.1" || originHost === "::1"))
+        (!LOOPBACK_HOSTS.has(originHost) && originHost !== host)
       ) {
         return res.status(403).json({ error: "Forbidden origin" });
       }

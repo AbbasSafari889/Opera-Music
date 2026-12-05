@@ -101,8 +101,8 @@ export function CoverArt({ src, video = false, alt = "", size = 96, className = 
   );
 
   useEffect(() => {
-    return onSongs(() => {
-      if (failed) {
+    return onSongs((detail) => {
+      if (failed && detail?.coversMayHaveChanged) {
         setFailed(false);
         setLoaded(false);
       }

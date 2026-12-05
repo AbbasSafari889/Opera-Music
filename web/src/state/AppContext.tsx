@@ -396,8 +396,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // if the new file never loads, the progress bar used to keep showing the
     // dead track's time indefinitely.
     if (!sameTrack) {
+      const target = q.find((s) => s.id === id);
       setCurrentTime(0);
-      setDuration(0);
+      setDuration(target?.duration ?? 0);
     }
     // Clicking the current track should restart it (the queue patch below and
     // the explicit seek both assume a fresh start).
@@ -704,9 +705,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
           // A deletion shrinks the list; a title/artist edit keeps its length
           // equal but must STILL reach the queue — Now Playing, the player bar
           // and MediaSession used to show the stale title until restart.
+          const sameSong = (a: Song, b: Song) =>
+            a.id === b.id &&
+            a.displayTitle === b.displayTitle &&
+            a.artist === b.artist &&
+            a.album === b.album &&
+            a.favorite === b.favorite &&
+            a.appFolderId === b.appFolderId &&
+            a.coverPath === b.coverPath &&
+            a.coverVideo === b.coverVideo &&
+            a.duration === b.duration &&
+            a.filePath === b.filePath &&
+            a.updatedAt === b.updatedAt;
           const changed =
             next.length !== queueRef.current.length ||
-            next.some((s, i) => s !== queueRef.current[i]);
+            next.some((s, i) => !sameSong(s, queueRef.current[i]));
           if (!changed) return;
           if (currentIdRef.current !== null && requestedIds.has(currentIdRef.current) && !freshMap.has(currentIdRef.current)) {
             player.unload();
@@ -742,6 +755,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     const onMessage = (ev: MessageEvent) => {
+      if (ev.source !== window) return;
       const data = ev.data as { type?: string; command?: string } | null;
       if (!data || data.type !== "opera-tray-command") return;
       switch (data.command) {

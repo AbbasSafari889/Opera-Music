@@ -20,6 +20,24 @@ const JOB_RE = /^[A-Za-z0-9_-]{4,64}$/;
 /** Track ids are YouTube video ids, Deezer/iTunes numbers, Spotify base62. */
 const TRACK_RE = /^[A-Za-z0-9_-]{1,128}$/;
 const URL_RE = /^https?:\/\/\S{4,2000}$/i;
+const ALLOWED_SOURCE_HOSTS = [
+  "youtube.com",
+  "youtu.be",
+  "youtube-nocookie.com",
+  "soundcloud.com",
+];
+
+function isAllowedSourceUrl(raw: string): boolean {
+  if (!URL_RE.test(raw)) return false;
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
+    const host = parsed.hostname.toLowerCase();
+    return ALLOWED_SOURCE_HOSTS.some((d) => host === d || host.endsWith(`.${d}`));
+  } catch {
+    return false;
+  }
+}
 
 /**
  * Map our error classes onto HTTP responses. Returns true when handled;
@@ -104,9 +122,14 @@ downloadRouter.post(
       (typeof sources !== "object" ||
         sources === null ||
         Array.isArray(sources) ||
-        Object.values(sources).some((v) => typeof v !== "string"))
+        Object.keys(sources).length > 2000 ||
+        Object.entries(sources).some(
+          ([k, v]) => !TRACK_RE.test(k) || typeof v !== "string" || !isAllowedSourceUrl(v.trim()),
+        ))
     ) {
-      return res.status(400).json({ error: "sources must be a map of track id to url" });
+      return res
+        .status(400)
+        .json({ error: "sources must map valid track ids to supported http(s) audio URLs" });
     }
     try {
       res.json(await startJob(url.trim(), trackIds as string[], sources as Record<string, string>));

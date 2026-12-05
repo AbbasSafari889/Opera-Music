@@ -414,7 +414,7 @@ def recent(limit: int = 200) -> list[dict]:
             conn,
             "SELECT ts, name, surface, visitor, source, detail, label, value, ms"
             " FROM events ORDER BY id DESC LIMIT ?",
-            (min(limit, 1000),),
+            (max(0, min(limit, 1000)),),
         )
     finally:
         conn.close()

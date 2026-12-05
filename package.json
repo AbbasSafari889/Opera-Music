@@ -1,6 +1,6 @@
 {
   "name": "opera-music",
-  "version": "1.8.8",
+  "version": "1.8.9",
   "private": true,
   "description": "Opera Music - a local-first web-only music player and library manager.",
   "license": "GPL-3.0-only",

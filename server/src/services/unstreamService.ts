@@ -80,6 +80,7 @@ let child: ChildProcess | null = null;
 let baseUrl = "";
 let startPromise: Promise<string> | null = null;
 let lastSpawnError = "";
+let needsHealthCheck = false;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -277,6 +278,7 @@ async function spawnEngine(): Promise<string> {
     // Program Files install and is wiped by every update.
     ANALYTICS_DB_PATH: path.join(DATA.dir, "engine-analytics.db"),
     LYRICS_DB_PATH: path.join(DATA.dir, "engine-lyrics.db"),
+    UNSTREAM_DESKTOP: process.env.UNSTREAM_DESKTOP ?? "1",
   };
 
   let cmd: string;
@@ -340,6 +342,7 @@ async function spawnEngine(): Promise<string> {
     if (child === proc) {
       child = null;
       baseUrl = "";
+      needsHealthCheck = false;
       if (code !== 0 && code !== null) lastSpawnError = `engine exited (code ${code})`;
     }
   });
@@ -383,10 +386,18 @@ export async function ensureEngine(): Promise<string> {
     if (baseUrl && child && child.exitCode === null) {
       const url = baseUrl;
       const runningChild = child;
-      if (await probeHealth(url) && child === runningChild) return url;
-      stopEngine();
+      if (!needsHealthCheck) return url;
+      const ok =
+        (await probeHealth(url, 5000)) ||
+        (await sleep(1000).then(() => probeHealth(url, 5000)));
+      if (ok && child === runningChild) {
+        needsHealthCheck = false;
+        return url;
+      }
+      if (child === runningChild) stopEngine();
     }
     baseUrl = await spawnEngine();
+    needsHealthCheck = false;
     return baseUrl;
   })().finally(() => {
     startPromise = null;
@@ -412,6 +423,7 @@ export function stopEngine(): void {
   }
   child = null;
   baseUrl = "";
+  needsHealthCheck = false;
 }
 
 export interface EngineStatus {
@@ -448,6 +460,7 @@ async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): P
   let res: Response;
   try {
     res = await fetch(`${url}${route}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
+    needsHealthCheck = false;
   } catch (err) {
     // Do NOT blank baseUrl here: a timeout means the engine is alive but
     // wedged, and clearing the URL skipped ensureEngine()'s probe branch —
@@ -455,6 +468,7 @@ async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): P
     // spawned a SECOND engine beside the live one, orphaning every running
     // job (404 "Unknown job") and leaving an unkillable process behind.
     // A genuinely dead engine is already handled by its own 'exit' handler.
+    needsHealthCheck = true;
     throw new EngineUnavailableError(
       `Could not reach the download engine: ${err instanceof Error ? err.message : String(err)}`,
     );

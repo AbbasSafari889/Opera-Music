@@ -274,7 +274,8 @@ def base_opts(**extra) -> dict:
     if COOKIEFILE_LIVE:
         opts["cookiefile"] = COOKIEFILE_LIVE
     browser = cookies_from_browser()
-    if browser and browser_cookie_status(browser)["ok"]:
+    browser_ok = bool(browser and browser_cookie_status(browser)["ok"])
+    if browser_ok:
         # yt-dlp reads the live store at extraction time, so switching
         # browsers takes effect on the next download with no restart.
         opts["cookiesfrombrowser"] = (browser,)
@@ -284,9 +285,10 @@ def base_opts(**extra) -> dict:
     if POT_PROVIDER_URL:
         args["youtubepot-bgutilhttp"] = {"base_url": [POT_PROVIDER_URL]}
     clients = player_clients()
+    has_cookies = bool(COOKIEFILE_LIVE) or browser_ok
     if clients:
         args["youtube"] = {**dict(args.get("youtube") or {}), "player_client": clients}
-    elif browser and browser_cookie_status(browser)["ok"]:
+    elif has_cookies:
         args["youtube"] = {
             **dict(args.get("youtube") or {}),
             "player_client": _EXCLUDE_WITH_COOKIES,

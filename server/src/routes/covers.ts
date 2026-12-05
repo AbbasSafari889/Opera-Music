@@ -3,7 +3,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { handle, intParam, MAX_COVER_BYTES, readBodyLimited, streamFile } from "./helpers.js";
 import { getSong } from "../services/libraryService.js";
-import { coverExtForMime } from "../services/metadataService.js";
+import { validateCoverUpload } from "../services/metadataService.js";
 import { coverContentType, saveSongCover } from "../services/coverService.js";
 import { DATA, insideDataDir } from "../config.js";
 
@@ -56,8 +56,13 @@ coversRouter.put(
       return res.status(400).json({ error: "Empty cover upload" });
     }
     const mime = (req.headers["content-type"] as string | undefined) ?? "";
-    const ext = coverExtForMime(mime);
-    const video = ext === "mp4";
+    const validated = validateCoverUpload(bytes, mime);
+    if (!validated) {
+      return res
+        .status(415)
+        .json({ error: "Unsupported cover format. Use JPG, PNG, WebP, GIF, or MP4." });
+    }
+    const { ext, video } = validated;
     const rel = saveSongCover(id, bytes, ext, video);
     res.json({ coverPath: rel, coverVideo: video });
   }),

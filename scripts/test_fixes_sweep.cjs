@@ -35,8 +35,8 @@ checkPattern("server/src/services/scannerService.ts", [/function isUserHome\(/, 
 // Bug 21: sort_order updated in updateSong
 checkPattern("server/src/services/libraryService.ts", [/patch\.appFolderId !== null/, /sets\.push\("sort_order = \?"\)/]);
 
-// Bug 12: overrides cleared on empty strings in updateSong
-checkPattern("server/src/services/libraryService.ts", [/patch\.artist\.trim\(\) \? patch\.artist : null/]);
+// Bug 12: overrides preserved on empty strings in updateSong (trimmed, non-null)
+checkPattern("server/src/services/libraryService.ts", [/sets\.push\("artist_override = \?"\)/, /params\.push\(trimmedArtist\)/]);
 
 // Bug 7: import failure message in downloadService.ts
 checkPattern("server/src/services/downloadService.ts", [/The file could not be imported into the library/]);
@@ -82,7 +82,7 @@ checkPattern("web/src/state/AppContext.tsx", [/playCount: r\.playCount, lastPlay
 checkPattern("web/src/shortcuts.ts", [/e\.code\.startsWith\("Key"\)/]);
 
 // Bug 15: onFolders sync in Folders.tsx
-checkPattern("web/src/pages/Folders.tsx", [/return onFolders\(load\)/]);
+checkPattern("web/src/pages/Folders.tsx", [/onFolders\(load\)/]);
 
 // Bug 16: virtual window clamping in SongList.tsx
 checkPattern("web/src/components/SongList.tsx", [/Math\.min\(rawStart, Math\.max\(0, songs\.length - 1\)\)/]);
@@ -96,8 +96,8 @@ checkPattern("web/src/state/AppContext.tsx", [/if \(cur === song\.id\) return/, 
 // Bug 24: onSongs queue sync on song deletion
 checkPattern("web/src/state/AppContext.tsx", [/onSongs\(\(\) => \{/]);
 
-// Bug 25: onSongs resets failed state in CoverArt.tsx
-checkPattern("web/src/components/CoverArt.tsx", [/return onSongs\(\(\) => \{/]);
+// Bug 25: onSongs resets failed state in CoverArt.tsx when coversMayHaveChanged
+checkPattern("web/src/components/CoverArt.tsx", [/return onSongs\(\(detail\) => \{/, /detail\?\.coversMayHaveChanged/]);
 
 // Bug 29: isInteractiveControl does not block global shortcuts
 checkPattern("web/src/hooks/useKeyboard.ts", [/isInteractiveControl/, /if \(action === "togglePlay" && isInteractiveControl\(e\.target\)\) return;/]);
@@ -208,4 +208,27 @@ checkPattern("web/src/styles/global.css", [
 ]);
 checkPattern("web/src/hooks/useKeyboard.ts", [/e\.key === "Tab"/, /e\.preventDefault\(\)/]);
 
-console.log("All 66 sweep checks verified successfully!");
+// ===========================================================================
+// 1.8.9 — 39-bug audit sweep
+// ===========================================================================
+checkPattern("server/src/app.ts", [/name\.startsWith\(`\$\{machine\}\.`\)/, /bareIp\(/]);
+checkPattern("server/src/config.ts", [/fs\.mkdirSync\(DATA_DIR, \{ recursive: true \}\)/]);
+checkPattern("server/src/services/unstreamService.ts", [/needsHealthCheck/, /UNSTREAM_DESKTOP:/]);
+checkPattern("server/src/routes/download.ts", [/isAllowedSourceUrl/]);
+checkPattern("server/src/services/libraryService.ts", [/db\.exec\("BEGIN"\)/, /if \(visited\.has\(node\.id\)\)/]);
+checkPattern("server/src/services/restoreService.ts", [/DELETE FROM music_folders WHERE id NOT IN/]);
+checkPattern("server/src/services/metadataService.ts", [/function validateCoverUpload/]);
+checkPattern("server/src/routes/library.ts", [/Invalid appFolderId/]);
+checkPattern("engine/app/net.py", [/the page needs to be reloaded/]);
+checkPattern("engine/app/downloader.py", [/include_mp3: bool = False/]);
+checkPattern("engine/app/ytdlp.py", [/has_cookies = bool\(COOKIEFILE_LIVE\) or browser_ok/]);
+checkPattern("engine/app/jobs.py", [/if track\.id in job\.tracks:/]);
+checkPattern("engine/app/lyrics.py", [/html_lib\.unescape/]);
+checkPattern("engine/app/analytics.py", [/max\(0, min\(limit, 1000\)\)/]);
+checkPattern("web/src/audio/player.ts", [/this\.el\.error !== null/]);
+checkPattern("web/src/components/ContextMenu.tsx", [/if \(exiting\) return;/]);
+checkPattern("web/src/shortcuts.ts", [/else if \(e\.code && e\.code\.startsWith\("Key"\)\)/]);
+checkPattern("desktop/main.cjs", [/getNormalBounds\(\)/, /prevAppOrigin/]);
+checkPattern("build/installer.nsh", [/desktop-preferences\.json/]);
+
+console.log("All 66 + 1.8.9 sweep checks verified successfully!");

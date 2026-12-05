@@ -74,7 +74,14 @@ class Player {
     // Compare against the ASSIGNED attribute: the `src` property returns the
     // fully-resolved absolute URL, which never equals a relative caller URL —
     // the intended "same source, don't reload" skip was dead code.
-    if (this.el.getAttribute("src") !== url) this.el.src = url;
+    if (
+      this.el.getAttribute("src") !== url ||
+      this.el.error !== null ||
+      this.el.networkState === HTMLMediaElement.NETWORK_NO_SOURCE
+    ) {
+      this.el.src = url;
+      this.el.load();
+    }
     // Session restore: seek once metadata lands (setting currentTime before
     // HAVE_NOTHING is unreliable across engines).
     if (startAt !== undefined && Number.isFinite(startAt) && startAt > 0) {

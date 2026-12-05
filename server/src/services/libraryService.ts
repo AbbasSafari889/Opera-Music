@@ -205,16 +205,18 @@ export function updateSong(id: number, patch: SongPatch): Song {
     params.push(patch.displayTitle.trim() ? patch.displayTitle : null);
   }
   if (patch.artist !== undefined) {
+    const trimmedArtist = patch.artist.trim();
     sets.push("artist = ?");
-    params.push(patch.artist);
+    params.push(trimmedArtist);
     sets.push("artist_override = ?");
-    params.push(patch.artist.trim() ? patch.artist : null);
+    params.push(trimmedArtist);
   }
   if (patch.album !== undefined) {
+    const trimmedAlbum = patch.album.trim();
     sets.push("album = ?");
-    params.push(patch.album);
+    params.push(trimmedAlbum);
     sets.push("album_override = ?");
-    params.push(patch.album.trim() ? patch.album : null);
+    params.push(trimmedAlbum);
   }
   if (patch.favorite !== undefined) {
     sets.push("favorite = ?");
@@ -354,20 +356,37 @@ export function getFolderTree(): FolderNode[] {
       roots.push(node);
     } else {
       const parent = byId.get(node.parentId);
-      if (parent) parent.children.push(node);
+      // Guard against cyclic parent_id chains (e.g., tampered backup DB):
+      // walk ancestors first and detach to root if a cycle reaches node.id.
+      let cyclic = false;
+      const seen = new Set<number>([node.id]);
+      let cur = parent;
+      while (cur) {
+        if (seen.has(cur.id)) {
+          cyclic = true;
+          break;
+        }
+        seen.add(cur.id);
+        cur = cur.parentId !== null ? byId.get(cur.parentId) : undefined;
+      }
+      if (parent && !cyclic) parent.children.push(node);
       else roots.push(node);
     }
   }
   // Compute total (direct + descendants) bottom-up.
-  const computeTotal = (node: FolderNode): number => {
+  const computeTotal = (node: FolderNode, visited = new Set<number>()): number => {
+    if (visited.has(node.id)) return 0;
+    visited.add(node.id);
     let total = directCount.get(node.id) ?? 0;
-    for (const child of node.children) total += computeTotal(child);
+    for (const child of node.children) total += computeTotal(child, visited);
     node.totalSongCount = total;
     return total;
   };
-  const sortChildren = (node: FolderNode) => {
+  const sortChildren = (node: FolderNode, visited = new Set<number>()) => {
+    if (visited.has(node.id)) return;
+    visited.add(node.id);
     node.children.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
-    node.children.forEach(sortChildren);
+    node.children.forEach((c) => sortChildren(c, visited));
   };
   roots.sort((a, b) => a.position - b.position || a.name.localeCompare(b.name));
   for (const r of roots) {
@@ -408,12 +427,12 @@ export function reorderAppFolders(ids: number[]): void {
   // Same scope rule as reorderSongs: positions are per-parent, so the list
   // must be one parent's children (and every id must exist) or the shift
   // below would corrupt two sibling groups at once.
-  const uniq = [...new Set(ids)];
-  const checkPh = uniq.map(() => "?").join(",");
+  const ordered = [...new Set(ids)];
+  const checkPh = ordered.map(() => "?").join(",");
   const rows = db
     .prepare(`SELECT id, parent_id AS p FROM app_folders WHERE id IN (${checkPh})`)
-    .all(...uniq) as Array<{ id: number; p: number | null }>;
-  if (rows.length !== uniq.length) {
+    .all(...ordered) as Array<{ id: number; p: number | null }>;
+  if (rows.length !== ordered.length) {
     throw badRequest("The reorder list contains folder ids that do not exist.");
   }
   const parentKeys = new Set(rows.map((r) => r.p));
@@ -421,22 +440,28 @@ export function reorderAppFolders(ids: number[]): void {
     throw badRequest("All folders in a reorder must share the same parent.");
   }
 
-  const stmt = db.prepare("UPDATE app_folders SET position = ?, updated_at = ? WHERE id = ?");
-  ids.forEach((id, index) => {
-    stmt.run(index, now, id);
-  });
+  db.exec("BEGIN");
+  try {
+    const stmt = db.prepare("UPDATE app_folders SET position = ?, updated_at = ? WHERE id = ?");
+    ordered.forEach((id, index) => {
+      stmt.run(index, now, id);
+    });
 
-  const placeholders = ids.map(() => "?").join(",");
-  const parents = db
-    .prepare(`SELECT DISTINCT parent_id AS p FROM app_folders WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<{ p: number | null }>;
-  const shift = db.prepare(
-    `UPDATE app_folders SET position = position + ?, updated_at = ?
-     WHERE id NOT IN (${placeholders}) AND parent_id IS ?`,
-  );
-  for (const { p } of parents) {
-    // `IS ?` is null-safe, so one statement covers both roots and children.
-    shift.run(ids.length, now, ...ids, p);
+    const parents = db
+      .prepare(`SELECT DISTINCT parent_id AS p FROM app_folders WHERE id IN (${checkPh})`)
+      .all(...ordered) as Array<{ p: number | null }>;
+    const shift = db.prepare(
+      `UPDATE app_folders SET position = position + ?, updated_at = ?
+       WHERE id NOT IN (${checkPh}) AND parent_id IS ?`,
+    );
+    for (const { p } of parents) {
+      // `IS ?` is null-safe, so one statement covers both roots and children.
+      shift.run(ordered.length, now, ...ordered, p);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
   }
 }
 
@@ -527,12 +552,12 @@ export function reorderSongs(ids: number[]): void {
   // spanning two folders (or containing unknown ones) would interleave both
   // siblings' orders. The UI only ever sends a single folder's list; this
   // makes the API enforce what the UI implies.
-  const uniq = [...new Set(ids)];
-  const checkPh = uniq.map(() => "?").join(",");
+  const ordered = [...new Set(ids)];
+  const checkPh = ordered.map(() => "?").join(",");
   const rows = db
     .prepare(`SELECT id, app_folder_id AS f FROM songs WHERE id IN (${checkPh})`)
-    .all(...uniq) as Array<{ id: number; f: number | null }>;
-  if (rows.length !== uniq.length) {
+    .all(...ordered) as Array<{ id: number; f: number | null }>;
+  if (rows.length !== ordered.length) {
     throw badRequest("The reorder list contains song ids that do not exist.");
   }
   const parents = new Set(rows.map((r) => r.f));
@@ -540,26 +565,32 @@ export function reorderSongs(ids: number[]): void {
     throw badRequest("All songs in a reorder must belong to the same folder.");
   }
 
-  const stmt = db.prepare("UPDATE songs SET sort_order = ?, updated_at = ? WHERE id = ?");
-  ids.forEach((id, index) => {
-    stmt.run(index, now, id);
-  });
+  db.exec("BEGIN");
+  try {
+    const stmt = db.prepare("UPDATE songs SET sort_order = ?, updated_at = ? WHERE id = ?");
+    ordered.forEach((id, index) => {
+      stmt.run(index, now, id);
+    });
 
-  // Shift the unlisted songs of every folder the reorder touched (one query
-  // per folder — a reorder always comes from a single folder view in practice).
-  // The unorganized bucket (app_folder_id IS NULL) is a scope too: filtering it
-  // out used to skip the shift for NULL-folder reorders, so stale positions
-  // interleaved with the freshly assigned ones.
-  const placeholders = ids.map(() => "?").join(",");
-  const folders = db
-    .prepare(`SELECT DISTINCT app_folder_id AS f FROM songs WHERE id IN (${placeholders})`)
-    .all(...ids) as Array<{ f: number | null }>;
-  const shift = db.prepare(
-    `UPDATE songs SET sort_order = sort_order + ?, updated_at = ?
-     WHERE app_folder_id IS ? AND id NOT IN (${placeholders})`,
-  );
-  for (const { f } of folders) {
-    // `IS ?` matches NULL as well as a concrete id — one statement covers both.
-    shift.run(ids.length, now, f, ...ids);
+    // Shift the unlisted songs of every folder the reorder touched (one query
+    // per folder — a reorder always comes from a single folder view in practice).
+    // The unorganized bucket (app_folder_id IS NULL) is a scope too: filtering it
+    // out used to skip the shift for NULL-folder reorders, so stale positions
+    // interleaved with the freshly assigned ones.
+    const folders = db
+      .prepare(`SELECT DISTINCT app_folder_id AS f FROM songs WHERE id IN (${checkPh})`)
+      .all(...ordered) as Array<{ f: number | null }>;
+    const shift = db.prepare(
+      `UPDATE songs SET sort_order = sort_order + ?, updated_at = ?
+       WHERE app_folder_id IS ? AND id NOT IN (${checkPh})`,
+    );
+    for (const { f } of folders) {
+      // `IS ?` matches NULL as well as a concrete id — one statement covers both.
+      shift.run(ordered.length, now, f, ...ordered);
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
   }
 }

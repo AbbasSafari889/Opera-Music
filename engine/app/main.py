@@ -8,6 +8,7 @@ import io
 import json
 import os
 import re
+import threading
 import zipfile
 from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, wait
@@ -236,11 +237,16 @@ FIND_BUDGET_SECONDS = float(os.getenv("FIND_BUDGET_SECONDS", "45"))
 _FIND_TRANSIENT_KINDS = frozenset({"network", "bot_check", "cookies", "tls"})
 
 
-def _find_one(track: Track) -> None:
+def _find_one(track: Track, done_event: threading.Event | None = None) -> None:
     """Locate one track's audio page; record the reason when there is none."""
     try:
-        track.source_url = downloader.search_source(track)
+        found = downloader.search_source(track)
+        if done_event is not None and done_event.is_set():
+            return
+        track.source_url = found
     except Exception as exc:  # noqa: BLE001 — every failure classifies below
+        if done_event is not None and done_event.is_set():
+            return
         message = str(exc) or type(exc).__name__
         lowered = message.lower()
         if (
@@ -263,11 +269,12 @@ def find_sources(collection: Collection, budget: float | None = None) -> None:
     todo = [t for t in collection.tracks if not t.source_url]
     if not todo:
         return
+    done_event = threading.Event()
     pool = ThreadPoolExecutor(max_workers=min(FIND_WORKERS, len(todo)))
-    futures = [(pool.submit(_find_one, t), t) for t in todo]
+    futures = [(pool.submit(_find_one, t, done_event), t) for t in todo]
     wait([f for f, _ in futures], timeout=FIND_BUDGET_SECONDS if budget is None else budget)
-    # Queued work is dropped; already-running searches finish in the background
-    # and only touch track objects that have long been serialized away.
+    # Signal timed-out workers not to mutate `Track` objects after we serialize.
+    done_event.set()
     pool.shutdown(wait=False, cancel_futures=True)
 
 
@@ -608,7 +615,11 @@ def download(body: DownloadRequest, request: Request) -> dict:
     if body.sources:
         for track in tracks:
             source = body.sources.get(track.id)
-            if source:
+            if (
+                isinstance(source, str)
+                and source.lower().startswith(("http://", "https://"))
+                and (ytdlp.is_supported_url(source) or soundcloud.is_soundcloud_url(source))
+            ):
                 track.source_url = source
     if limits.MAX_TRACKS_PER_JOB > 0 and len(tracks) > limits.MAX_TRACKS_PER_JOB:
         raise HTTPException(

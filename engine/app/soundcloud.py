@@ -105,7 +105,7 @@ def _get_json(url: str) -> dict | list:
             if exc.code in (401, 403) and attempt == 0 and not _client_id_is_fresh():
                 continue
             raise ProviderError(f"SoundCloud API returned HTTP {exc.code}") from exc
-        except (URLError, json.JSONDecodeError) as exc:
+        except (URLError, OSError, json.JSONDecodeError) as exc:
             raise ProviderError(f"Could not reach SoundCloud: {exc}") from exc
     raise ProviderError("SoundCloud rejected the request.")
 
@@ -124,7 +124,11 @@ def _paginate(path: str, **params) -> list[dict]:
     data = _api(path, **params)
     items = list(data.get("collection") or [])
     next_href = data.get("next_href")
-    while next_href:
+    seen_hrefs: set[str] = set()
+    pages = 0
+    while next_href and next_href not in seen_hrefs and pages < 50:
+        seen_hrefs.add(next_href)
+        pages += 1
         page = _get_json(next_href)
         if isinstance(page, list):
             items.extend(page)

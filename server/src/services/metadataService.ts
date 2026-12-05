@@ -68,11 +68,72 @@ export function coverExtForMime(mime: string | null): string {
   if (m.includes("png")) return "png";
   if (m.includes("webp")) return "webp";
   if (m.includes("gif")) return "gif";
-  if (m.includes("mp4") || m.includes("video")) return "mp4";
+  if (m.includes("mp4")) return "mp4";
   if (m.includes("tiff")) return "tiff";
   if (m.includes("bmp")) return "bmp";
   if (m.includes("jpeg") || m.includes("jpg")) return "jpg";
   return "jpg";
+}
+
+const ALLOWED_COVER_MIMES = new Set([
+  "image/jpeg",
+  "image/jpg",
+  "image/png",
+  "image/webp",
+  "image/gif",
+  "video/mp4",
+]);
+
+/**
+ * Validate an uploaded cover's Content-Type and magic bytes.
+ * Returns the canonical extension and video flag, or null if unsupported.
+ */
+export function validateCoverUpload(
+  bytes: Buffer,
+  contentType: string,
+): { ext: string; video: boolean } | null {
+  const mime = contentType.split(";")[0].trim().toLowerCase();
+  if (mime && mime !== "application/octet-stream" && !ALLOWED_COVER_MIMES.has(mime)) {
+    return null;
+  }
+  // Sniff magic bytes (PNG, JPEG, GIF, WebP, MP4).
+  if (
+    bytes.length >= 8 &&
+    bytes[0] === 0x89 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x4e &&
+    bytes[3] === 0x47 &&
+    bytes[4] === 0x0d &&
+    bytes[5] === 0x0a &&
+    bytes[6] === 0x1a &&
+    bytes[7] === 0x0a
+  ) {
+    return { ext: "png", video: false };
+  }
+  if (bytes.length >= 3 && bytes[0] === 0xff && bytes[1] === 0xd8 && bytes[2] === 0xff) {
+    return { ext: "jpg", video: false };
+  }
+  if (
+    bytes.length >= 6 &&
+    (bytes.subarray(0, 6).toString("ascii") === "GIF87a" ||
+      bytes.subarray(0, 6).toString("ascii") === "GIF89a")
+  ) {
+    return { ext: "gif", video: false };
+  }
+  if (
+    bytes.length >= 12 &&
+    bytes.subarray(0, 4).toString("ascii") === "RIFF" &&
+    bytes.subarray(8, 12).toString("ascii") === "WEBP"
+  ) {
+    return { ext: "webp", video: false };
+  }
+  if (
+    (bytes.length >= 8 && bytes.subarray(4, 8).toString("ascii") === "ftyp") ||
+    (bytes.length >= 4 && bytes.subarray(0, 4).toString("ascii") === "ftyp")
+  ) {
+    return { ext: "mp4", video: true };
+  }
+  return null;
 }
 
 const MIME_BY_EXT: Record<string, string> = {

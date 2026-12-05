@@ -17,7 +17,7 @@ import {
   renameAppFolder,
   reorderAppFolders,
 } from "../services/libraryService.js";
-import { coverExtForMime } from "../services/metadataService.js";
+import { validateCoverUpload } from "../services/metadataService.js";
 import { coverContentType, saveFolderCover } from "../services/coverService.js";
 import { DATA, insideDataDir } from "../config.js";
 
@@ -244,8 +244,13 @@ foldersRouter.put(
     }
     if (bytes.length === 0) return res.status(400).json({ error: "Empty cover upload" });
     const mime = (req.headers["content-type"] as string | undefined) ?? "";
-    const ext = coverExtForMime(mime);
-    const video = ext === "mp4";
+    const validated = validateCoverUpload(bytes, mime);
+    if (!validated) {
+      return res
+        .status(415)
+        .json({ error: "Unsupported cover format. Use JPG, PNG, WebP, GIF, or MP4." });
+    }
+    const { ext, video } = validated;
     const rel = saveFolderCover(id, bytes, ext, video);
     res.json({ coverPath: rel, coverVideo: video });
   }),

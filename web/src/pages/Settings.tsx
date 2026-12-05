@@ -52,6 +52,9 @@ export function Settings() {
   /** True while THIS page is waiting on an export it started (→ toast on end). */
   const watchingExport = useRef(false);
   const backupTimer = useRef<ReturnType<typeof setInterval> | null>(null);
+  // Client-side start timestamp (independent of server clock) for elapsed/ETA.
+  const localActiveStart = useRef<number | null>(null);
+  const [backupClockTick, setBackupClockTick] = useState(0);
 
   // setSettings is async; these fire-and-forget handlers used to leak
   // unhandled rejections (and silently keep the old value) when the server
@@ -77,12 +80,13 @@ export function Settings() {
     }
   };
 
-  const startBackupPoll = (runStart: number) => {
+  const startBackupPoll = (prevFinishedAt: number) => {
     stopBackupPoll();
     // The <a download> click can fail to produce an export (blocked download,
     // 409 race): without a give-up the interval polled the status forever and
     // kept the card busy. 10 minutes covers any real export.
     const deadline = Date.now() + 10 * 60 * 1000;
+    let seenActive = false;
     const tick = async () => {
       let s: BackupProgress;
       try {
@@ -91,30 +95,39 @@ export function Settings() {
         if (Date.now() <= deadline) return;
         stopBackupPoll();
         watchingExport.current = false;
+        localActiveStart.current = null;
         toast("Could not confirm the backup — if no file appeared, try again.", "error");
         return;
       }
       setBackupProg(s);
       if (s.active) {
+        seenActive = true;
+        if (localActiveStart.current === null) localActiveStart.current = Date.now();
+        setBackupClockTick((t) => t + 1);
         if (Date.now() > deadline) {
           stopBackupPoll();
           watchingExport.current = false;
+          localActiveStart.current = null;
           toast("Could not confirm the backup — if no file appeared, try again.", "error");
         }
         return;
       }
-      // The FIRST tick runs before the <a> click even reaches the server (and
-      // for a tiny zip, the first interval tick can land after it finished) —
-      // only a finish belonging to THIS run ends the poll. Anything older is a
-      // previous/foreign export and must not toast or stop us.
-      if (!s.finishedAt || s.finishedAt < runStart) {
+      // Compare server timestamps ONLY against server timestamps (never against
+      // client Date.now(), which fails across LAN clock skew).
+      const isThisRun =
+        s.finishedAt !== null &&
+        s.finishedAt !== prevFinishedAt &&
+        (seenActive || s.finishedAt > prevFinishedAt);
+      if (!isThisRun) {
         if (Date.now() <= deadline) return;
         stopBackupPoll();
         watchingExport.current = false;
+        localActiveStart.current = null;
         toast("Could not confirm the backup — if no file appeared, try again.", "error");
         return;
       }
       stopBackupPoll();
+      localActiveStart.current = null;
       if (!watchingExport.current) return;
       watchingExport.current = false;
       // The download itself is invisible to JS (a plain link streams straight
@@ -188,7 +201,13 @@ export function Settings() {
     });
 
   // Derived from the last polled snapshot — re-renders every tick while active.
-  const backupElapsed = backupProg ? Date.now() - backupProg.startedAt : 0;
+  void backupClockTick;
+  const backupElapsed =
+    backupProg?.active && localActiveStart.current !== null
+      ? Math.max(0, Date.now() - localActiveStart.current)
+      : backupProg?.finishedAt && backupProg.startedAt
+        ? Math.max(0, backupProg.finishedAt - backupProg.startedAt)
+        : 0;
   const backupPct =
     backupProg && backupProg.total > 0
       ? Math.min(100, Math.floor((backupProg.bytes / backupProg.total) * 100))
@@ -210,19 +229,22 @@ export function Settings() {
    */
   const exportBackup = async (ids?: number[]) => {
     if (backupBusy) return;
+    let prevFinishedAt = backupProg?.finishedAt ?? 0;
     try {
       const s = await api.backupStatus();
       if (s.active) {
         toast("A backup is already being created — wait for it to finish.");
         return;
       }
+      prevFinishedAt = s.finishedAt ?? 0;
     } catch {
       /* advisory — the server still answers 409 if one raced us */
     }
     watchingExport.current = true;
-    // Captured BEFORE the click: the poll ignores any finish older than this,
-    // so the first (pre-click) tick can never toast a stale export.
-    startBackupPoll(Date.now());
+    localActiveStart.current = Date.now();
+    // Captured BEFORE the click: compare server finishedAt against server
+    // prevFinishedAt so LAN clock skew never stalls the poll.
+    startBackupPoll(prevFinishedAt);
     setBackupMsg(
       ids?.length
         ? `Backing up ${ids.length} folder${ids.length === 1 ? "" : "s"}…`

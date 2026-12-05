@@ -420,7 +420,12 @@ def error_kind(message: str | None) -> str | None:
     if not message:
         return None
     text = message.lower()
-    if "not a bot" in text or "sign in to confirm" in text or "login_required" in text:
+    if (
+        "not a bot" in text
+        or "sign in to confirm" in text
+        or "login_required" in text
+        or "the page needs to be reloaded" in text
+    ):
         return "bot_check"
     if "certificate verify failed" in text or "certificate_verify_failed" in text:
         return "tls"
