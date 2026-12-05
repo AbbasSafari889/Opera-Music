@@ -79,9 +79,9 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
         // rendered an empty list as if the library were empty.
         setError(e instanceof Error ? e.message : "Could not load songs");
       } finally {
-        inFlight.current = false;
         // Only clear the spinner if we're still the latest request.
         if (seq === seqRef.current) {
+          inFlight.current = false;
           setInitialLoaded(true);
           setLoading(false);
           if (refreshQueued.current) {
@@ -160,7 +160,7 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
 
   const loadMore = useCallback(() => {
     // Avoid overlapping requests and don't fetch past the end.
-    if (loading || error || (offsetRef.current >= total && total > 0)) return;
+    if (inFlight.current || loading || error || (offsetRef.current >= total && total > 0)) return;
     load(false);
   }, [loading, error, total, load]);
 

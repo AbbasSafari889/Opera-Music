@@ -98,10 +98,11 @@ function run(cmd, args, opts = {}) {
 }
 
 function main() {
-  // ---- 1. the venv must exist (build machines run `uv sync` once) ----
-  if (!fs.existsSync(path.join(venvDir, "pyvenv.cfg"))) {
-    console.log("[stage:engine] engine/.venv missing — running `uv sync`…");
-    const sync = run("uv", ["sync"], { cwd: engineDir });
+  // Verify that the dependencies being bundled match uv.lock even when
+  // the developer already has a virtual environment.
+  const check = run("uv", ["sync", "--check", "--locked", "--offline"], { cwd: engineDir });
+  if (check.status !== 0) {
+    const sync = run("uv", ["sync", "--locked"], { cwd: engineDir });
     if (sync.status !== 0) fail(`uv sync failed: ${(sync.stderr || "").trim().slice(-400)}`);
   }
   const home = readVenvHome(venvDir);

@@ -100,7 +100,12 @@ def _sibling_outputs(dest: Path) -> list[Path]:
     if not dest.parent.exists():
         return []
     prefix = dest.name + "."
-    return [p for p in dest.parent.iterdir() if p.name.startswith(prefix)]
+    return [
+        p for p in dest.parent.iterdir()
+        if p.name.startswith(prefix)
+        and re.fullmatch(r"(?:f\d+\.)?(?:webm|m4a|opus|ogg|aac|wav|flac|mp4|mp3|lrc)(?:\.(?:part(?:-Frag\d+)?|ytdl|temp))*",
+                         p.name[len(prefix):], re.IGNORECASE)
+    ]
 
 
 def _clean_partials(dest: Path, keep_part: bool = False) -> None:

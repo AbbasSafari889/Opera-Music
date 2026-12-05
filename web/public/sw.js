@@ -9,7 +9,7 @@
 //     someone remembered to hand-bump CACHE below.
 //   - cache-first ONLY for /assets/*, which Vite content-hashes: a new build
 //     produces new URLs, so the cache can never serve a stale file.
-const CACHE = "opera-music-v3";
+const CACHE = "opera-music-v4";
 const SHELL = ["/", "/manifest.webmanifest", "/icon.png"];
 
 self.addEventListener("install", (event) => {
@@ -32,7 +32,7 @@ self.addEventListener("activate", (event) => {
     caches
       .keys()
       .then((keys) =>
-        Promise.all(keys.filter((k) => k !== CACHE).map((k) => caches.delete(k))),
+        Promise.all(keys.filter((k) => k.startsWith("opera-music-") && k !== CACHE).map((k) => caches.delete(k))),
       )
       .then(() => self.clients.claim()),
   );
@@ -59,7 +59,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   // Never intercept API or data requests — those are the local server.
   if (url.pathname.startsWith("/api") || url.pathname.startsWith("/data")) return;
-  if (event.request.method !== "GET") return;
+  if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
 
   // Hashed bundle output: safe to serve from the cache, it never changes.
   const isHashedAsset = url.pathname.startsWith("/assets/");
@@ -68,5 +68,12 @@ self.addEventListener("fetch", (event) => {
     return;
   }
 
-  event.respondWith(caches.match(event.request).then((cached) => cached || fetch(event.request)));
+  event.respondWith((async () => {
+    const cache = await caches.open(CACHE);
+    const cached = await cache.match(event.request);
+    if (cached) return cached;
+    const response = await fetch(event.request);
+    if (response.ok) await cache.put(event.request, response.clone()).catch(() => undefined);
+    return response;
+  })());
 });

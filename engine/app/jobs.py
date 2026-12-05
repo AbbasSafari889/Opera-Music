@@ -129,6 +129,7 @@ class Job:
     stopped: threading.Event = field(default_factory=threading.Event)
 
     folder_name: str = ""
+    downloads_root: Path = field(default_factory=lambda: DOWNLOADS_DIR)
 
     @property
     def dir(self) -> Path:
@@ -137,7 +138,7 @@ class Job:
         # twice, or a preview fetched alongside the real download of that
         # track), and a shared folder meant their files overwrote each other
         # and discarding one job wiped the other's staged files.
-        return DOWNLOADS_DIR / self.id
+        return self.downloads_root / self.id
 
     @property
     def finished(self) -> bool:
@@ -273,13 +274,12 @@ def _run_track(job: Job, state: TrackState, generation: int, retries: int | None
             # fresh attempt owns the stem and we must not delete its files.
             still_owner=lambda: state.retries == retries,
         )
-        if cancelled():
-            # Finished in the window between the cancel landing and the last
-            # check inside the pipeline. Keeping it would mean a job answering
-            # "cancelled" and then handing out one more file than it reported.
-            path.unlink(missing_ok=True)
-            return
         with job.lock:
+            if cancelled():
+                # A retry may already own the same staging filename.
+                if state.retries == retries:
+                    path.unlink(missing_ok=True)
+                return
             state.status = "done"
             state.progress = 1.0
             state.file_path = path
@@ -467,9 +467,8 @@ def _evict(path: Path) -> None:
     # `_jobs.pop(path.name)` almost never hit, so evicted jobs lived on in
     # memory forever). Dir is now id-named, so the direct pop lands; the loop
     # covers folders created before that change and any custom folder_name.
-    _jobs.pop(path.name, None)
     for job_id, job in list(_jobs.items()):
-        if job.id == path.name or job.folder_name == path.name:
+        if job.dir == path or (job.downloads_root == path.parent and job.folder_name == path.name):
             _jobs.pop(job_id, None)
 
 
@@ -497,27 +496,23 @@ def _sweep(
             _jobs.pop(job_id, None)
     if ttl_hours <= 0 and max_bytes <= 0:
         return 0
-    if not DOWNLOADS_DIR.exists():
-        return 0
+    roots = {DOWNLOADS_DIR} | {job.downloads_root for job in list(_jobs.values())}
     cutoff = time.time() - ttl_hours * 3600 if ttl_hours > 0 else None
     removed = 0
     # (newest mtime, bytes, path) for everything that survived the TTL pass.
     survivors: list[tuple[float, int, Path]] = []
 
-    for path in DOWNLOADS_DIR.iterdir():
+    active_paths = {
+        candidate
+        for job in list(_jobs.values())
+        if not job.finished
+        for candidate in (job.dir, job.downloads_root / job.folder_name)
+    }
+    for path in (entry for root in roots if root.is_dir() for entry in root.iterdir()):
         if not path.is_dir():
             continue
         job = _jobs.get(path.name)
-        if not job:
-            # Check by folder_name. Snapshot first: start() inserts into _jobs
-            # from request threads, and a dict mutated mid-iteration raises
-            # RuntimeError, unwinding the WHOLE sweep (registry GC + TTL +
-            # size cap) into the outer except — silently, once per pass.
-            job = next(
-                (j for j in list(_jobs.values()) if j.folder_name == path.name or j.id == path.name),
-                None,
-            )
-        if job and not job.finished:
+        if path in roots or path in active_paths or (job and job.dir == path and not job.finished):
             continue  # never pull files out from under a running job
         measured = _measure(path)
         if measured is None:

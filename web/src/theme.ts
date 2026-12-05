@@ -15,7 +15,7 @@ function systemTheme(): ResolvedTheme {
 
 export function getMode(): ThemeMode {
   try {
-    const v = localStorage.getItem(KEY);
+    const v = window.desktopBridge?.getPreference(KEY) ?? localStorage.getItem(KEY);
     if (v === "light" || v === "dark" || v === "system") return v;
   } catch {
     /* storage unavailable — fall through to system */
@@ -40,7 +40,8 @@ let animatingTimer: number | null = null;
 
 export function setMode(mode: ThemeMode): void {
   try {
-    localStorage.setItem(KEY, mode);
+    if (window.desktopBridge) window.desktopBridge.setPreference(KEY, mode);
+    else localStorage.setItem(KEY, mode);
   } catch {
     /* ignore */
   }

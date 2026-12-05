@@ -32,6 +32,19 @@ def test_cover_mime_is_sniffed_from_bytes():
     assert downloader._sniff_cover(b"\xff\xd8\xff\xe0jpeg") == "image/jpeg"
 
 
+def test_clean_partials_preserves_a_track_with_a_dotted_title(tmp_path):
+    dest = tmp_path / "Artist - Song"
+    partial = tmp_path / "Artist - Song.f140.m4a.part-Frag1"
+    other_track = tmp_path / "Artist - Song.Live.m4a"
+    partial.touch()
+    other_track.touch()
+
+    downloader._clean_partials(dest)
+
+    assert not partial.exists()
+    assert other_track.exists()
+
+
 def _ffmpeg(args: list[str], out: str) -> None:
     subprocess.run(
         [FFMPEG, "-y", *args, out], check=True, capture_output=True, timeout=120
@@ -90,7 +103,7 @@ def test_combined_mp4_is_remuxed_to_pure_m4a(tmp_path):
     assert len(_streams(out, "a")) == 1
 
 
-@pytest.mark.skipif(not FFMPEG, reason="ffmpeg required")
+@pytest.mark.skipif(not FFMPEG or not FFPROBE, reason="ffmpeg/ffprobe required")
 def test_a_real_m4a_passes_through_untouched(tmp_path):
     dest = tmp_path / "song"
     _ffmpeg(["-f", "lavfi", "-i", "sine=frequency=440:duration=1", "-c:a", "aac"], str(dest) + ".m4a")

@@ -141,6 +141,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // consumed flag used to swallow the next REAL user adjustment.
     skipNextVolumePersist.current = Math.abs(s.volume - player.volume) > 1e-4;
     player.setVolume(s.volume);
+    repeatRef.current = s.repeatMode;
+    shuffleRef.current = s.shuffle === 1;
     setRepeat(s.repeatMode);
     setShuffle(s.shuffle === 1);
   }, []);
@@ -203,7 +205,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       try {
         const ids = queueRef.current.map((s) => s.id);
         if (ids.length === 0) {
-          localStorage.removeItem(SESSION_KEY);
+          if (window.desktopBridge) window.desktopBridge.setPreference(SESSION_KEY, null);
+          else localStorage.removeItem(SESSION_KEY);
           return;
         }
         const payload: SavedSession = {
@@ -212,7 +215,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
           position: player.currentTime,
           at: Date.now(),
         };
-        localStorage.setItem(SESSION_KEY, JSON.stringify(payload));
+        const saved = JSON.stringify(payload);
+        if (window.desktopBridge) window.desktopBridge.setPreference(SESSION_KEY, saved);
+        else localStorage.setItem(SESSION_KEY, saved);
       } catch {
         /* storage unavailable/full — session restore is best-effort */
       }
@@ -246,7 +251,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   // cut off and the last slider tick would be silently lost.
   useEffect(() => {
     const flush = () => {
-      persistSession(true);
+      if (sessionRestoreDone.current || queueRef.current.length > 0) persistSession(true);
       const v = pendingVolume.current;
       if (v !== null) {
         pendingVolume.current = null;
@@ -275,7 +280,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void (async () => {
       let raw: string | null = null;
       try {
-        raw = localStorage.getItem(SESSION_KEY);
+        raw = window.desktopBridge?.getPreference(SESSION_KEY) ?? localStorage.getItem(SESSION_KEY);
       } catch {
         return;
       }
@@ -658,8 +663,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (pendingVolume.current !== null) next.volume = pendingVolume.current;
     // Same for a shuffle/repeat toggle whose own PATCH is still in flight —
     // an older blob response used to flip the UI back for a moment.
-    next.shuffle = shuffleRef.current ? 1 : 0;
-    next.repeatMode = repeatRef.current;
+    if (patch.shuffle === undefined) next.shuffle = shuffleRef.current ? 1 : 0;
+    else if ((next.shuffle === 1) !== shuffleRef.current) shuffleHistory.current = [];
+    if (patch.repeatMode === undefined) next.repeatMode = repeatRef.current;
     setSettingsState(next);
     applySettings(next);
   }, [applySettings]);
@@ -682,16 +688,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   // Sync queue when songs are deleted, edited or moved across the library
   useEffect(() => {
+    let revision = 0;
     return onSongs(() => {
-      const currentIds = queueRef.current.map((s) => s.id);
-      if (currentIds.length === 0) return;
+      const request = ++revision;
+      const requestedIds = new Set(queueRef.current.map((s) => s.id));
+      if (requestedIds.size === 0) return;
       api
-        .getSongsByIds(currentIds)
+        .getSongsByIds([...requestedIds])
         .then(({ songs: fresh }) => {
+          if (request !== revision) return;
           const freshMap = new Map(fresh.map((s) => [s.id, s]));
           const next = queueRef.current
-            .filter((s) => freshMap.has(s.id))
-            .map((s) => freshMap.get(s.id)!);
+            .filter((s) => !requestedIds.has(s.id) || freshMap.has(s.id))
+            .map((s) => freshMap.get(s.id) ?? s);
           // A deletion shrinks the list; a title/artist edit keeps its length
           // equal but must STILL reach the queue — Now Playing, the player bar
           // and MediaSession used to show the stale title until restart.
@@ -699,7 +708,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
             next.length !== queueRef.current.length ||
             next.some((s, i) => s !== queueRef.current[i]);
           if (!changed) return;
-          if (currentIdRef.current !== null && !freshMap.has(currentIdRef.current)) {
+          if (currentIdRef.current !== null && requestedIds.has(currentIdRef.current) && !freshMap.has(currentIdRef.current)) {
             player.unload();
             setCurrentId(null);
             currentIdRef.current = null;

@@ -4,6 +4,8 @@ export {};
 declare global {
   interface Window {
     desktopBridge?: {
+      getPreference: (key: string) => string | null;
+      setPreference: (key: string, value: string | null) => void;
       setNowPlaying: (title: string, playing: boolean) => void;
       getDataDir: () => Promise<string>;
       /** Launch-at-login (Windows startup) state. */

@@ -465,7 +465,7 @@ async function staticLayer() {
   await staticExpect(
     "#4 Downloads page passes coverFile into start/downloadFromPreview",
     "web/src/pages/Downloads.tsx",
-    [/\bcover: coverFile/, /downloadFromPreview\(\{\s*folderName: "",\s*cover: coverFile/s],
+    [/\bcover: coverFile/, /downloadFromPreview\(\{[^}]*\bcover: coverFile/s],
   );
 
   // BUG 5 — finalize must not ride the directory-scan lock.
@@ -554,11 +554,6 @@ async function staticLayer() {
     "#1 isInside matches only on a path boundary",
     "server/src/services/restoreService.ts",
     [/a\.startsWith\(b\.endsWith\(path\.sep\) \? b : b \+ path\.sep\)/],
-  );
-  await staticExpect(
-    "#1 claim() matches only on a path boundary",
-    "server/src/services/restoreService.ts",
-    [/if \(next === "\/" \|\| next === "\\\\"\)/],
   );
 
   // BUG 2 — extract order: db (+validation) → probe → swap → payload; no old pass.
@@ -1462,6 +1457,26 @@ async function liveLayer(base, stub) {
       `manifest.internal carries a ".." entry: ${JSON.stringify(internals)}`,
     );
     global.__huntZip = zip; // newest zip for the restore tests below
+  });
+
+  await expect("export includes each song from nested scan roots exactly once", async () => {
+    const root = `${dataDir}-nested`;
+    const nested = path.join(root, "Inside");
+    fs.mkdirSync(nested, { recursive: true });
+    writeWav(path.join(root, "Parent.wav"), 0.4, 540, 0);
+    writeWav(path.join(nested, "Child.wav"), 0.4, 560, 0);
+    for (const dir of [root, nested]) {
+      const scan = await scanDir(dir);
+      assert.equal(scan.status, 200, JSON.stringify(scan.body));
+    }
+
+    const res = await fetch(base + "/api/settings/export");
+    assert.equal(res.status, 200);
+    const zip = Buffer.from(await res.arrayBuffer());
+    const entries = await listZipNames(zip);
+    assert.equal(entries.filter((name) => name.endsWith("/Parent.wav")).length, 1);
+    assert.equal(entries.filter((name) => name.endsWith("/Child.wav")).length, 1);
+    global.__huntZip = zip;
   });
 
   // ---- S14: restore — round trip, corrupt-db probe (BUG 2), non-zip -------

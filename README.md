@@ -1,6 +1,6 @@
 # Opera Music
 
-[![Version](https://img.shields.io/badge/Version-1.8.7-blue.svg)](#4--run--build-commands)
+[![Version](https://img.shields.io/badge/Version-1.8.8-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
 [![Test Suite](https://img.shields.io/badge/Tests-464%20Passing-brightgreen.svg)](#tests)
@@ -257,14 +257,18 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.7** are on the
+Ready-to-run Windows x64 packages for **v1.8.8** are on the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
 (building locally writes the same two files to `release/`):
 
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.8.7.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.7/Opera-Music-Setup-1.8.7.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller (also published as `Opera-Music-Setup-latest.exe`) |
-| [`Opera-Music-Portable-1.8.7.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.7/Opera-Music-Portable-1.8.7.exe) | **Portable Executable:** Standalone single-file, zero installation required (also published as `Opera-Music-Portable-latest.exe`) |
+| [`Opera-Music-Setup-1.8.8.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.8/Opera-Music-Setup-1.8.8.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
+| [`Opera-Music-Portable-1.8.8.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.8/Opera-Music-Portable-1.8.8.exe) | **Portable Executable:** Standalone single-file, zero installation required |
+
+When upgrading, keep the same data directory to open your existing library,
+favorites, folders, play history, and covers. The installer remembers the
+previously selected directory and supports Unicode paths.
 
 ### Requirements
 

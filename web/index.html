@@ -15,7 +15,7 @@
     <script>
       (function () {
         try {
-          var m = localStorage.getItem("opera-theme") || "system";
+          var m = window.desktopBridge?.getPreference("opera-theme") ?? localStorage.getItem("opera-theme") ?? "system";
           var d = m === "system"
             ? (window.matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark")
             : m;

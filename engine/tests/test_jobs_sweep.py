@@ -52,6 +52,21 @@ def test_ttl_zero_keeps_expired_downloads(downloads):
     assert old.exists()
 
 
+def test_job_keeps_staging_root_after_config_changes(downloads, monkeypatch):
+    original = make_job_dir(downloads, "old-job", age_hours=100)
+    job = jobs.Job(id=original.name, name="Old job")
+    jobs._jobs[job.id] = job
+    new_root = downloads / "changed"
+    new_root.mkdir()
+    monkeypatch.setattr(jobs, "DOWNLOADS_DIR", new_root)
+
+    assert job.dir == original
+    assert jobs.Job(id="new-job", name="New job").dir == new_root / "new-job"
+    assert jobs._sweep(ttl_hours=24, max_bytes=0) == 1
+    assert not original.exists()
+    assert new_root.exists()
+
+
 def test_ttl_zero_with_a_disk_cap_still_enforces_the_cap(downloads):
     """Turning the clock off must not turn the disk budget off with it."""
     old = make_job_dir(downloads, "old", age_hours=100, size=800)

@@ -50,8 +50,8 @@ checkPattern("server/src/services/restoreService.ts", [/\.replace\(\/\[\. \]\+\$
 // Bug 26: internal folders counted in restoreService.ts
 checkPattern("server/src/services/restoreService.ts", [/manifest\.internal/]);
 
-// Bug 27: path.normalize in claim in restoreService.ts
-checkPattern("server/src/services/restoreService.ts", [/path\.normalize\(m\.to \+ value\.slice\(m\.from\.length\)\)/]);
+// Bug 27: remapped paths are normalized and must stay within the destination.
+checkPattern("server/src/services/restoreService.ts", [/const dest = path\.resolve\(to,/, /if \(isInside\(dest, to\)\) return dest/]);
 
 // Bug 9: CREATE_NO_WINDOW in engine/app/downloader.py
 checkPattern("engine/app/downloader.py", [/CREATE_NO_WINDOW/]);
@@ -153,7 +153,7 @@ checkPattern("server/src/services/downloadService.ts", [/isRestoreActive\(\)/, /
 checkPattern("server/src/services/restoreService.ts", [/isFinalizeActive\(\)/, /isRestoreActive\(\)/]);
 
 // 9. Starting the main player stops a preview.
-checkPattern("web/src/pages/Downloads.tsx", [/player\.subscribe\(\(e\) => \{[\s\S]{0,120}stopAudio\(\)/]);
+checkPattern("web/src/pages/Downloads.tsx", [/player\.subscribe\(\(e\) => \{[\s\S]{0,120}audioRef\.current\?\.pause\(\)/]);
 
 // 10. External links open in the user's browser from the desktop shell.
 checkPattern("desktop/main.cjs", [/shell\.openExternal/]);

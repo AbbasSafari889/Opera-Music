@@ -182,7 +182,7 @@ function syncVenv(): Promise<void> {
     } catch {
       env.UV_PROJECT_ENVIRONMENT = path.join(DATA.dir, "engine-venv");
     }
-    const proc = spawn("uv", ["sync"], {
+    const proc = spawn("uv", ["sync", "--locked"], {
       cwd: UNSTREAM_DIR,
       env,
       stdio: ["ignore", "pipe", "pipe"],
@@ -320,6 +320,7 @@ async function spawnEngine(): Promise<string> {
     windowsHide: true,
   });
   child = proc;
+  lastSpawnError = "";
 
   let stderrTail = "";
   proc.stderr?.on("data", (chunk: Buffer) => {
@@ -346,6 +347,10 @@ async function spawnEngine(): Promise<string> {
   // yt-dlp and friends import slowly — give the first boot a generous window.
   const deadline = Date.now() + 45_000;
   while (Date.now() < deadline) {
+    if (!proc.pid && lastSpawnError) {
+      stopEngine();
+      throw new EngineUnavailableError(`Could not start the download engine: ${lastSpawnError}`);
+    }
     if (proc.exitCode !== null) {
       throw new EngineUnavailableError(
         `Unstream engine failed to start${stderrTail ? `: ${stderrTail.trim().split("\n").slice(-3).join(" ")}` : ""}`,
@@ -373,24 +378,19 @@ export async function ensureEngine(): Promise<string> {
     }
     return UNSTREAM_URL;
   }
-  if (baseUrl && child && child.exitCode === null) {
-    if (await probeHealth(baseUrl)) return baseUrl;
-    // Alive but unresponsive (wedged on a full pipe, frozen loop): kill it and
-    // replace it. Spawning a SECOND copy alongside the zombie — the old
-    // behaviour — produced a healthy engine that knew none of the running
-    // jobs, so live downloads 404'd as "Unknown job" and resume could never
-    // fix them.
-    stopEngine();
-  }
   if (startPromise) return startPromise;
-  startPromise = spawnEngine()
-    .then((url) => {
-      baseUrl = url;
-      return url;
-    })
-    .finally(() => {
-      startPromise = null;
-    });
+  startPromise = (async () => {
+    if (baseUrl && child && child.exitCode === null) {
+      const url = baseUrl;
+      const runningChild = child;
+      if (await probeHealth(url) && child === runningChild) return url;
+      stopEngine();
+    }
+    baseUrl = await spawnEngine();
+    return baseUrl;
+  })().finally(() => {
+    startPromise = null;
+  });
   return startPromise;
 }
 

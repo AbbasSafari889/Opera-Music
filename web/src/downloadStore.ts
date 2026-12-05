@@ -77,6 +77,9 @@ const listeners = new Set<() => void>();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 let previewTimer: ReturnType<typeof setInterval> | null = null;
 let restoreStarted = false;
+let starting = false;
+let resumingJob: string | null = null;
+let previewGeneration = 0;
 /** Serializes startPreview calls: two rapid ▶ clicks used to leak a job. */
 let previewStartChain: Promise<unknown> = Promise.resolve();
 
@@ -180,15 +183,17 @@ function ensurePolling(): void {
     // transient failures used to persist "paused" and stall the OWNER's live
     // download (its own poller stopped adopting state). Only the tab holding
     // this Web Lock polls and persists failures; mirrors stay read-only.
-    const own = navigator.locks
-      ? await navigator.locks
+    if (!navigator.locks) {
+      await pollOnce(a.jobId);
+      return;
+    }
+    const own = await navigator.locks
           .request("opera-download-owner", { ifAvailable: true }, async (lock) => {
             if (!lock) return false;
             await pollOnce(a.jobId);
             return true;
           })
-          .catch(() => false)
-      : true;
+          .catch(() => false);
     if (!own) {
       // A mirror tab: give its UI periodic progress from the owner's writes —
       // poll ticks skip the persist, so write every few seconds instead.
@@ -219,6 +224,7 @@ function ensurePolling(): void {
         else setActive({ status: "ready" });
       }
     } catch (e) {
+      if (state.active?.jobId !== jobId || state.active.status !== "fetching") return;
       const message = e instanceof Error ? e.message : String(e);
       // "Unknown job" = the engine restarted and holds nothing for this id.
       // Resume/retry can never bring THAT back, so offering it is a lie —
@@ -270,10 +276,7 @@ function ensurePreviewPolling(): void {
     }
     try {
       const job = await api.dlJob(p.jobId);
-      if (state.preview?.jobId !== p.jobId) {
-        stopPreviewPoll();
-        return;
-      }
+      if (state.preview?.jobId !== p.jobId || state.preview.status !== "fetching") return;
       setPreview({ job });
       if (job.finished) {
         stopPreviewPoll();
@@ -285,8 +288,9 @@ function ensurePreviewPolling(): void {
         }
       }
     } catch {
+      if (state.preview?.jobId !== p.jobId || state.preview.status !== "fetching") return;
       stopPreviewPoll();
-      if (state.preview?.jobId === p.jobId) emit({ preview: null });
+      emit({ preview: null });
       toast("Preview lost contact with the engine.", "error");
     }
   }, POLL_MS);
@@ -390,15 +394,21 @@ async function runFinalizeBody(): Promise<void> {
 
   setActive({ status: "finalizing", error: null, saveTotal: targets.length, savedCount: 0 });
 
-  let folderId: number | undefined;
-  if (state.active!.folderName) {
-    folderId = await ensureFolder(state.active!);
+  const jobId = a.jobId;
+  let folderId = a.folderId ?? undefined;
+  if (a.folderName) {
+    try {
+      folderId = await ensureFolder(a);
+    } catch (e) {
+      if (state.active?.jobId === jobId && state.active.status === "finalizing") {
+        setActive({ status: "ready", error: e instanceof Error ? e.message : String(e) });
+      }
+      return;
+    }
+    if (state.active?.jobId !== jobId || state.active.status !== "finalizing") return;
     setActive({ folderId });
-  } else if (state.active!.folderId) {
-    folderId = state.active!.folderId;
   }
 
-  const jobId = state.active!.jobId;
   let ok = 0;
   let dup = 0;
   const fails: string[] = [];
@@ -482,7 +492,7 @@ export const downloads = {
   /** Start a job. Refuses while another download is fetching/paused/saving. */
   async start(opts: StartOptions): Promise<boolean> {
     const cur = state.active;
-    if (cur && (cur.status === "fetching" || cur.status === "paused" || cur.status === "finalizing")) {
+    if (starting || resumingJob || (cur && (cur.status === "fetching" || cur.status === "paused" || cur.status === "finalizing"))) {
       toast("Another download is running — pause or finish it first.", "error");
       return false;
     }
@@ -494,9 +504,16 @@ export const downloads = {
     // the new job exists — killing the old one first left a "Ready" panel
     // whose staged files were already gone when dlStart failed.
     stopPoll();
+    starting = true;
+    let startedId: string | undefined;
     try {
       const { jobId } = await api.dlStart(opts.url, opts.selected, foundSources(opts.collection));
+      startedId = jobId;
       const job = await api.dlJob(jobId);
+      if (state.active?.jobId !== cur?.jobId) {
+        void api.dlDiscard(jobId).catch(() => undefined);
+        return false;
+      }
       if (cur && cur.jobId !== jobId) {
         void api.dlDiscard(cur.jobId).catch(() => undefined);
         folderCover.delete(cur.jobId);
@@ -525,8 +542,11 @@ export const downloads = {
       ensurePolling();
       return true;
     } catch (e) {
+      if (startedId) void api.dlDiscard(startedId).catch(() => undefined);
       toast(e instanceof Error ? e.message : String(e), "error");
       return false;
+    } finally {
+      starting = false;
     }
   },
 
@@ -553,7 +573,7 @@ export const downloads = {
   /** Resume: re-queue every cancelled/failed track inside the same job. */
   async resume(): Promise<void> {
     const a = state.active;
-    if (!a || !a.job || (a.status !== "paused" && a.status !== "ready")) return;
+    if (!a || !a.job || resumingJob || (a.status !== "paused" && a.status !== "ready")) return;
     const retryable = a.job.tracks.filter(
       (t) => (t.status === "cancelled" || t.status === "error") && a.selected.includes(t.id),
     );
@@ -570,23 +590,30 @@ export const downloads = {
       }
       return;
     }
-    setActive({ status: "fetching", error: null });
+    resumingJob = a.jobId;
+    let job = a.job;
     try {
-      let job = a.job;
-      for (const t of retryable) job = await api.dlRetry(a.jobId, t.id);
-      setActive({ job });
-      ensurePolling();
+      for (const t of retryable) {
+        if (state.active?.jobId !== a.jobId || state.active.status !== a.status) return;
+        job = await api.dlRetry(a.jobId, t.id);
+      }
+      if (state.active?.jobId === a.jobId && state.active.status === a.status) {
+        setActive({ job, status: "fetching", error: null });
+        ensurePolling();
+      }
     } catch (e) {
-      setActive({
-        status: "paused",
-        error: e instanceof Error ? e.message : String(e),
-      });
+      if (state.active?.jobId === a.jobId && state.active.status === a.status) {
+        setActive({ job, status: job.finished ? "paused" : "fetching", error: e instanceof Error ? e.message : String(e) });
+        ensurePolling();
+      }
+    } finally {
+      resumingJob = null;
     }
   },
 
   /** Save what is already fetched (used while paused, or after finish). */
   saveNow(): void {
-    void runFinalize();
+    if (!resumingJob) void runFinalize();
   },
 
   /** Cancel for good and delete the staging folder. */
@@ -626,7 +653,9 @@ export const downloads = {
     // Serialized: two overlapping calls both awaited dlStart, the later
     // resolution replaced the UI, and the earlier job was never cancelled
     // (its staging folder leaked until TTL). A chain keeps last-click-wins.
+    const generation = ++previewGeneration;
     const run = previewStartChain.then(async (): Promise<boolean> => {
+      if (generation !== previewGeneration) return false;
       // One listener at a time — replace (and clean up) whatever was playing.
       const old = state.preview;
       if (old) {
@@ -634,9 +663,15 @@ export const downloads = {
         void api.dlDiscard(old.jobId).catch(() => undefined);
         emit({ preview: null });
       }
+      let startedId: string | undefined;
       try {
         const { jobId } = await api.dlStart(opts.url, [opts.trackId], foundSources(opts.collection));
+        startedId = jobId;
         const job = await api.dlJob(jobId);
+        if (generation !== previewGeneration) {
+          void api.dlDiscard(jobId).catch(() => undefined);
+          return false;
+        }
         emit({
           preview: {
             jobId,
@@ -650,7 +685,8 @@ export const downloads = {
         ensurePreviewPolling();
         return true;
       } catch (e) {
-        toast(e instanceof Error ? e.message : String(e), "error");
+        if (startedId) void api.dlDiscard(startedId).catch(() => undefined);
+        if (generation === previewGeneration) toast(e instanceof Error ? e.message : String(e), "error");
         return false;
       }
     });
@@ -660,6 +696,7 @@ export const downloads = {
 
   /** Throw the listen-first fetch away (leaving the page, fetching a new one). */
   async discardPreview(): Promise<void> {
+    previewGeneration++;
     const p = state.preview;
     if (!p) return;
     stopPreviewPoll();
@@ -675,6 +712,7 @@ export const downloads = {
    */
   async downloadFromPreview(opts: {
     folderName: string;
+    collection: DlCollection;
     folderCover?: File | null;
     cover?: File | null;
   }): Promise<boolean> {
@@ -683,7 +721,7 @@ export const downloads = {
     // caller) — the old job would keep running orphaned and its record was
     // simply overwritten.
     const cur = state.active;
-    if (cur && (cur.status === "fetching" || cur.status === "paused" || cur.status === "finalizing")) {
+    if (starting || resumingJob || (cur && (cur.status === "fetching" || cur.status === "paused" || cur.status === "finalizing"))) {
       toast("Another download is running — pause or finish it first.", "error");
       return false;
     }
@@ -697,7 +735,7 @@ export const downloads = {
       active: {
         jobId: p.jobId,
         url: p.url,
-        collection: p.collection,
+        collection: opts.collection,
         selected: doneIds,
         autoFinalize: true,
         folderName: opts.folderName,
@@ -737,7 +775,8 @@ export const downloads = {
     emit({ active: saved, restoring: false });
     try {
       const job = await api.dlJob(saved.jobId);
-      setActive({ job });
+      if (state.active?.jobId !== saved.jobId || state.active.status !== saved.status) return;
+      setActive({ job }, false);
       if (saved.status === "finalizing") {
         // The finalize loop persisted "finalizing" before the reload; the
         // guard inside runFinalizeBody refuses a record already in that
@@ -754,6 +793,7 @@ export const downloads = {
         ensurePolling();
       }
     } catch {
+      if (state.active?.jobId !== saved.jobId || state.active.status !== saved.status) return;
       // The engine restarted or never ran — the job is gone with it.
       emit({ active: null });
       forget();
@@ -772,6 +812,7 @@ export const downloads = {
  * persisted and resumes on the next load.
  */
 window.addEventListener("pagehide", () => {
+  previewGeneration++;
   const p = state.preview;
   if (!p) return;
   stopPreviewPoll();
@@ -804,7 +845,7 @@ window.addEventListener("storage", (e) => {
   void (async () => {
     try {
       const job = await api.dlJob(saved.jobId);
-      if (state.active?.jobId !== saved.jobId) return;
+      if (state.active?.jobId !== saved.jobId || state.active.status !== saved.status) return;
       setActive({ job }, false);
       if (saved.status === "fetching" && !job.finished) ensurePolling();
     } catch {

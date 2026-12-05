@@ -88,7 +88,11 @@ export function Settings() {
       try {
         s = await api.backupStatus();
       } catch {
-        return; // transient — the next tick retries
+        if (Date.now() <= deadline) return;
+        stopBackupPoll();
+        watchingExport.current = false;
+        toast("Could not confirm the backup — if no file appeared, try again.", "error");
+        return;
       }
       setBackupProg(s);
       if (s.active) {
@@ -103,7 +107,13 @@ export function Settings() {
       // for a tiny zip, the first interval tick can land after it finished) —
       // only a finish belonging to THIS run ends the poll. Anything older is a
       // previous/foreign export and must not toast or stop us.
-      if (!s.finishedAt || s.finishedAt < runStart) return;
+      if (!s.finishedAt || s.finishedAt < runStart) {
+        if (Date.now() <= deadline) return;
+        stopBackupPoll();
+        watchingExport.current = false;
+        toast("Could not confirm the backup — if no file appeared, try again.", "error");
+        return;
+      }
       stopBackupPoll();
       if (!watchingExport.current) return;
       watchingExport.current = false;

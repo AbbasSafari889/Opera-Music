@@ -20,6 +20,7 @@ export interface OperaDatabase {
 }
 
 let db: OperaDatabase | null = null;
+let opening: Promise<OperaDatabase> | null = null;
 
 async function createDatabase(path: string): Promise<OperaDatabase> {
   const { DatabaseSync } = await import("node:sqlite");
@@ -29,36 +30,47 @@ async function createDatabase(path: string): Promise<OperaDatabase> {
 /** Prepare the data directory and open the SQLite database. */
 export async function openDatabase(): Promise<OperaDatabase> {
   if (db) return db;
+  if (!opening) {
+    opening = initializeDatabase().finally(() => {
+      opening = null;
+    });
+  }
+  return opening;
+}
 
+async function initializeDatabase(): Promise<OperaDatabase> {
   fs.mkdirSync(DATA.dir, { recursive: true });
   fs.mkdirSync(DATA.coversDir, { recursive: true });
 
   sweepStaleTempFiles();
 
-  db = await createDatabase(DATA.dbPath);
+  const candidate = await createDatabase(DATA.dbPath);
 
-  // Keep the app snappy: WAL is better for the frequent writes of scanning.
-  db.exec("PRAGMA journal_mode = WAL;");
-  db.exec("PRAGMA foreign_keys = ON;");
+  try {
+    candidate.exec("PRAGMA journal_mode = WAL;");
+    candidate.exec("PRAGMA foreign_keys = ON;");
 
   // Snapshot BEFORE migrate() can ALTER anything: installing a new version
   // must never be able to cost the library. Fires only when the on-disk
   // schema predates the newest columns (a normal boot is a no-op), and it is
   // ONE rolling library.db.bak so backups never pile up.
-  try {
-    if (schemaIsLegacy(db)) {
-      const bak = `${DATA.dbPath}.bak`;
-      for (const stale of [bak, `${bak}-wal`, `${bak}-shm`]) fs.rmSync(stale, { force: true });
-      db.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
-      console.log(`[db] older schema detected — pre-update backup written to ${bak}`);
+    try {
+      if (schemaIsLegacy(candidate)) {
+        const bak = `${DATA.dbPath}.bak`;
+        for (const stale of [bak, `${bak}-wal`, `${bak}-shm`]) fs.rmSync(stale, { force: true });
+        candidate.exec(`VACUUM INTO '${bak.replace(/'/g, "''")}'`);
+        console.log(`[db] older schema detected — pre-update backup written to ${bak}`);
+      }
+    } catch (err) {
+      console.error("[db] pre-update backup failed:", err);
     }
+    migrate(candidate);
   } catch (err) {
-    // A failed backup must never stop the app from starting.
-    console.error("[db] pre-update backup failed:", err);
+    candidate.close();
+    throw err;
   }
-
-  migrate(db);
-  return db;
+  db = candidate;
+  return candidate;
 }
 
 /**
@@ -99,7 +111,8 @@ function schemaIsLegacy(database: OperaDatabase): boolean {
     if (cols.length === 0) return false;
     const names = new Set(cols.map((c) => c.name));
     return (
-      !names.has("artist_override") || !names.has("file_mtime") || !names.has("play_count")
+      ["artist_override", "album_override", "file_mtime", "play_count", "last_played_at",
+        "cover_checked", "cover_video", "sort_order", "content_hash"].some((name) => !names.has(name))
     );
   } catch {
     return false;

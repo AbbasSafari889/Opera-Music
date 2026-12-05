@@ -4,7 +4,6 @@ import { DATA, HOST, PORT } from "./config.js";
 import { stopEngine } from "./services/unstreamService.js";
 
 // Open the local-first SQLite store before accepting requests.
-// (Async: picks native node:sqlite or the WASM fallback automatically.)
 await openDatabase();
 
 const app = createApp();

@@ -2,6 +2,8 @@ import type { Request, Response } from "express";
 import fs from "node:fs";
 import path from "node:path";
 import { Transform } from "node:stream";
+import { pipeline } from "node:stream/promises";
+import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { ZipArchive } from "archiver";
 import yauzl from "yauzl";
@@ -273,7 +275,10 @@ export function getBackupProgress(): BackupProgress {
 // Export — path helpers shared by full and scoped backups
 
 /** Lower-cased absolute path — how DB rows and filesystem walks are compared. */
-const fsKey = (p: string): string => path.resolve(p).toLowerCase();
+const fsKey = (p: string): string => {
+  const resolved = path.resolve(p);
+  return process.platform === "win32" ? resolved.toLowerCase() : resolved;
+};
 
 /** Extension-less form of an fsKey, so a sidecar (`song.lrc`, `song.jpg`)
  *  travels with the kept audio (`song.mp3`) in a scoped export. */
@@ -628,10 +633,10 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
       // Sources can nest (a loose-file import registers its parent): the
       // narrower source archives its own files, so the wider walk must not
       // duplicate them into the zip under two prefixes.
-      const ownedElsewhere = files.filter((f) =>
-        canonSources.some((other) => other !== root && isInside(f, other)),
+      const descendants = canonSources.filter(
+        (other) => fsKey(other) !== fsKey(root) && isInside(other, root),
       );
-      const own = ownedElsewhere.length ? files.filter((f) => !ownedElsewhere.includes(f)) : files;
+      const own = files.filter((f) => !descendants.some((other) => isInside(f, other)));
       // Scoped: only the songs that survived the snapshot trim (and their
       // sidecars — same stem) follow outside.
       const kept = scope
@@ -713,10 +718,11 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
     // Drop entries whose file vanished between collection and streaming:
     // archiver raises on a missing file, and one deleted song used to abort
     // the whole (possibly multi-GB) zip mid-flight.
-    const streamable = entries.filter((e) => fs.existsSync(e.abs));
-    if (streamable.length !== entries.length) {
+    const uniqueEntries = [...new Map(entries.map((entry) => [entry.zip, entry])).values()];
+    const streamable = uniqueEntries.filter((e) => fs.existsSync(e.abs));
+    if (streamable.length !== uniqueEntries.length) {
       console.warn(
-        `[backup] ${entries.length - streamable.length} payload file(s) vanished before streaming — skipped`,
+        `[backup] ${uniqueEntries.length - streamable.length} payload file(s) vanished before streaming — skipped`,
       );
     }
     let vacuumSize = 0;
@@ -752,7 +758,7 @@ export async function streamBackup(res: Response, opts: BackupOptions = {}): Pro
     // Count what actually reaches the socket — percent and ETA come from this.
     const counter = new Transform({
       transform(chunk, _enc, cb) {
-        backupProgress.bytes += chunk.length;
+        run.bytes += chunk.length;
         cb(null, chunk);
       },
     });
@@ -917,7 +923,7 @@ function entryDestination(rel: string, manifest: BackupManifest, incomingDb: str
  */
 async function extractDatabase(zipPath: string, manifest: BackupManifest): Promise<string> {
   const zipfile = await openZip(zipPath);
-  const incomingDb = path.join(DATA.dir, `.restore-incoming-${Date.now()}.db`);
+  const incomingDb = path.join(DATA.dir, `.restore-incoming-${randomUUID()}.db`);
   try {
     await new Promise<void>((resolve, reject) => {
       let settled = false;
@@ -957,25 +963,17 @@ async function extractDatabase(zipPath: string, manifest: BackupManifest): Promi
           zipfile.readEntry();
           return;
         }
+        if (dbSeen) {
+          fail(new RestoreError("This zip contains more than one library database."));
+          return;
+        }
         dbSeen = true;
         zipfile.openReadStream(entry, (err, stream) => {
           if (err) return fail(new RestoreError("The backup archive is damaged."));
-          const out = fs.createWriteStream(incomingDb);
-          // yauzl entry streams emit their own errors (zlib inflate failures);
-          // pipe() does NOT forward source errors, and an unhandled 'error' on
-          // an EventEmitter becomes an uncaughtException that kills the server.
-          stream.on("error", () => {
-            out.destroy(); // release the fd or the temp .db can never be removed
-            fail(new RestoreError("The backup archive is damaged."));
-          });
-          stream.pipe(out);
-          out.on("close", () => {
+          void pipeline(stream, fs.createWriteStream(incomingDb)).then(() => {
             dbWritten = true;
-            zipfile.readEntry(); // continue the name sweep past the db
-          });
-          out.on("error", (e: NodeJS.ErrnoException) =>
-            fail(new RestoreError(`Could not write the database: ${e.message}`)),
-          );
+            if (!settled) zipfile.readEntry();
+          }, (error) => fail(new RestoreError(`Could not extract the database: ${error.message}`)));
         });
       });
       zipfile.on("end", () => {
@@ -985,6 +983,9 @@ async function extractDatabase(zipPath: string, manifest: BackupManifest): Promi
       zipfile.on("error", () => fail(new RestoreError("The backup archive is damaged.")));
       zipfile.readEntry();
     });
+  } catch (error) {
+    try { fs.rmSync(incomingDb, { force: true }); } catch { /* best-effort */ }
+    throw error;
   } finally {
     try {
       zipfile.close();
@@ -1070,30 +1071,19 @@ async function extractFiles(
           zipfile.readEntry();
           return;
         }
-        zipfile.openReadStream(entry, (err, stream) => {
-          if (err) {
-            failed.push(rel);
-            zipfile.readEntry();
-            return;
-          }
+        const target = dest;
+        zipfile.openReadStream(entry, async (err, stream) => {
+          const temp = path.join(path.dirname(target), `.restore-${randomUUID()}.tmp`);
           try {
-            fs.mkdirSync(path.dirname(dest), { recursive: true });
-          } catch (e) {
-            failed.push(rel);
-            zipfile.readEntry();
-            return;
-          }
-          const out = fs.createWriteStream(dest);
-          // ONE advance per entry: a failed write fires `error` AND THEN
-          // `close`, and both handlers used to call readEntry() — the yauzl
-          // cursor skipped an entry (silently never extracted) per failure,
-          // while the summary still reported success.
-          let advanced = false;
-          let errored = false;
-          const advance = (ok: boolean) => {
-            if (advanced) return;
-            advanced = true;
-            if (ok) {
+            if (err) throw err;
+            try {
+              fs.mkdirSync(path.dirname(target), { recursive: true });
+            } catch (error) {
+              stream.destroy();
+              throw error;
+            }
+            await pipeline(stream, fs.createWriteStream(temp, { flags: "wx" }));
+            fs.renameSync(temp, target);
               if (rel.startsWith("covers/")) covers += 1;
               else if (
                 rel.startsWith("downloads/") ||
@@ -1102,26 +1092,12 @@ async function extractFiles(
               ) {
                 downloads += 1;
               }
-            } else {
-              failed.push(rel);
-            }
-            zipfile.readEntry();
-          };
-          // The entry stream itself can fail (zlib); pipe() doesn't forward
-          // that, and an unhandled 'error' would crash the server post-swap.
-          stream.on("error", () => {
-            errored = true;
-            out.destroy();
-            advance(false);
-          });
-          stream.pipe(out);
-          out.on("close", () => advance(!errored));
-          out.on("error", (e: NodeJS.ErrnoException) => {
-            console.error(`[restore] could not write ${rel}:`, e);
-            errored = true;
-            out.destroy();
-            advance(false);
-          });
+          } catch (error) {
+            console.error(`[restore] could not write ${rel}:`, error);
+            failed.push(rel);
+            try { fs.rmSync(temp, { force: true }); } catch { /* best-effort */ }
+          }
+          zipfile.readEntry();
         });
       });
       zipfile.on("end", () => resolve());
@@ -1146,6 +1122,8 @@ async function receiveZip(req: Request): Promise<string> {
     let size = 0;
     let discard = false; // over cap or disk error: stop WRITING, keep draining
     const fail = (message: string, status = 400) => {
+      discard = true;
+      req.resume();
       try {
         out.destroy();
         fs.rmSync(tmp, { force: true });
@@ -1252,6 +1230,8 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
 
     // ---- swap the database (the only moment the db is closed) ----
     closeDatabase();
+    let replaced = false;
+    let remapped: number;
     try {
       const restorePoint = `${DATA.dbPath}.before-restore`;
       for (const suffix of ["", "-wal", "-shm"]) {
@@ -1272,6 +1252,7 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
         fs.copyFileSync(src, tmp);
         fs.renameSync(tmp, `${restorePoint}${suffix}`);
       }
+      replaced = true;
       for (const suffix of ["", "-wal", "-shm"]) {
         try {
           fs.rmSync(`${DATA.dbPath}${suffix}`, { force: true });
@@ -1281,21 +1262,25 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
       }
       fs.renameSync(incomingDb, DATA.dbPath);
       await openDatabase();
-    } catch {
-      // The imported db is unusable — put the user's library straight back.
+      remapped = remapBackupPaths(manifest);
+    } catch (err) {
+      closeDatabase();
       try {
         const restorePoint = `${DATA.dbPath}.before-restore`;
         for (const suffix of ["", "-wal", "-shm"]) {
+          if (!replaced) break;
           const src = `${restorePoint}${suffix}`;
+          fs.rmSync(`${DATA.dbPath}${suffix}`, { force: true });
           if (fs.existsSync(src)) {
-            fs.rmSync(`${DATA.dbPath}${suffix}`, { force: true });
             fs.copyFileSync(src, `${DATA.dbPath}${suffix}`);
           }
         }
-      } catch {
-        /* reported below either way */
+        await openDatabase();
+      } catch (rollbackError) {
+        console.error("[restore] could not reopen the previous library:", rollbackError);
+        throw new RestoreError("Could not reopen the previous library. Check the restore point before retrying.", 500);
       }
-      await openDatabase().catch(() => undefined);
+      console.error("[restore] could not install the imported library:", err);
       throw new RestoreError(
         "The backup's database could not be opened — your previous library was restored intact.",
       );
@@ -1307,39 +1292,10 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
     // backup's covers/downloads already overwritten on disk next to the OLD
     // database — a mixed state no rollback could undo. Individual write
     // failures are collected (not fatal) and reported via `note`.
-    const files = await extractFiles(zipPath, manifest);
-
-    // ---- remap absolute paths from the exporting machine ----
-    //
-    // Longest-prefix-first, each path claimed exactly once: source folders can
-    // NEST — importing a loose file registers its parent, which may be a
-    // directory that CONTAINS the data dir. Without claiming, such a broad
-    // external prefix would rewrite paths the data dir already owns (identity
-    // claim counts: same-machine restores keep data-dir paths untouched).
-    const mappings = [
-      ...(manifest.dataDir ? [{ from: manifest.dataDir, to: DATA.dir }] : []),
-      ...(manifest.external ?? []).map((e) => ({
-        from: e.from,
-        to: path.join(DATA.dir, sanitizeName(e.as)),
-      })),
-    ]
-      .filter((m) => m.from.length > 0)
-      .sort((a, b) => b.from.length - a.from.length);
-
-    const claim = (value: string): string | null => {
-      const lower = value.toLowerCase();
-      for (const m of mappings) {
-        const matches = value.startsWith(m.from) || lower.startsWith(m.from.toLowerCase());
-        if (!matches) continue;
-        if (value.length === m.from.length) return path.normalize(m.to);
-        // Boundary: `C:\data` may claim `C:\data\x`, never `C:\data-old\x`.
-        // Mappings are longest-first, so a shorter mapping may still be the
-        // right one — keep looking instead of stopping at a bare prefix.
-        const next = value[m.from.length];
-        if (next === "/" || next === "\\") return path.normalize(m.to + value.slice(m.from.length));
-      }
-      return null;
-    };
+    const files = await extractFiles(zipPath, manifest).catch((error) => {
+      console.error("[restore] could not finish extracting archive:", error);
+      return { covers: 0, downloads: 0, failed: ["archive payload"] };
+    });
 
     // External sources get their real folder even when the zip carried no
     // files (an empty source still deserves a scannable path, not the old
@@ -1353,34 +1309,6 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
     }
 
     const db = getDb();
-    let remapped = 0;
-    const songs = db.prepare("SELECT id, file_path FROM songs").all() as Array<{
-      id: number;
-      file_path: string;
-    }>;
-    const setSong = db.prepare("UPDATE songs SET file_path = ? WHERE id = ?");
-    for (const row of songs) {
-      const next = claim(row.file_path);
-      if (next !== null && next !== row.file_path) {
-        setSong.run(next, row.id);
-        remapped += 1;
-      }
-    }
-    const folders = db.prepare("SELECT id, path FROM music_folders").all() as Array<{
-      id: number;
-      path: string;
-    }>;
-    const setFolder = db.prepare("UPDATE music_folders SET path = ? WHERE id = ?");
-    for (const row of folders) {
-      const next = claim(row.path);
-      if (next !== null && next !== row.path) setFolder.run(next, row.id);
-    }
-    const settings = getSettings();
-    if (settings.scanDir) {
-      const next = claim(settings.scanDir);
-      if (next !== null && next !== settings.scanDir) updateSettings({ scanDir: next });
-    }
-
     const summary: RestoreSummary = {
       songs: (db.prepare("SELECT COUNT(*) AS n FROM songs").get() as { n: number }).n,
       folders: (db.prepare("SELECT COUNT(*) AS n FROM app_folders").get() as { n: number }).n,
@@ -1411,6 +1339,63 @@ async function receiveAndRestoreLocked(req: Request): Promise<RestoreSummary> {
     }
     // Idempotent: guarantees the server is serving again even if the swap
     // failed between closeDatabase() and the rollback path.
-    await openDatabase();
+    await openDatabase().catch((err) => console.error("[restore] database unavailable:", err));
   }
+}
+
+function remapBackupPaths(manifest: BackupManifest): number {
+  const mappings = [
+    ...(manifest.dataDir ? [{ from: manifest.dataDir, to: DATA.dir }] : []),
+    ...(manifest.external ?? []).map(({ from, as }) => ({
+      from,
+      to: path.join(DATA.dir, sanitizeName(as)),
+    })),
+  ]
+    .filter(({ from }) => from.length > 0)
+    .sort((a, b) => b.from.length - a.from.length);
+
+  const claim = (value: string): string | null => {
+    for (const { from, to } of mappings) {
+      const windows = /^[A-Za-z]:[\\/]|^\\\\/.test(from);
+      const source = windows ? from.replace(/\\/g, "/").toLowerCase() : from;
+      const candidate = windows ? value.replace(/\\/g, "/").toLowerCase() : value;
+      if (candidate === source) return to;
+      if (!candidate.startsWith(`${source}/`)) continue;
+      const tail = value.slice(from.length + 1);
+      const dest = path.resolve(to, windows ? tail.replace(/\\/g, "/") : tail);
+      if (isInside(dest, to)) return dest;
+    }
+    return null;
+  };
+
+  const db = getDb();
+  let remapped = 0;
+  db.exec("BEGIN");
+  try {
+    const songs = db.prepare("SELECT id, file_path AS path FROM songs").all() as Array<{ id: number; path: string }>;
+    const setSong = db.prepare("UPDATE songs SET file_path = ? WHERE id = ?");
+    for (const row of songs) {
+      const next = claim(row.path);
+      if (next !== null && next !== row.path) {
+        setSong.run(next, row.id);
+        remapped += 1;
+      }
+    }
+    const folders = db.prepare("SELECT id, path FROM music_folders").all() as Array<{ id: number; path: string }>;
+    const setFolder = db.prepare("UPDATE music_folders SET path = ? WHERE id = ?");
+    for (const row of folders) {
+      const next = claim(row.path);
+      if (next !== null && next !== row.path) setFolder.run(next, row.id);
+    }
+    const settings = getSettings();
+    if (typeof settings.scanDir === "string" && settings.scanDir) {
+      const next = claim(settings.scanDir);
+      if (next !== null && next !== settings.scanDir) updateSettings({ scanDir: next });
+    }
+    db.exec("COMMIT");
+  } catch (err) {
+    db.exec("ROLLBACK");
+    throw err;
+  }
+  return remapped;
 }

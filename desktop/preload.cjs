@@ -3,12 +3,32 @@
 "use strict";
 
 const { contextBridge, ipcRenderer, webUtils } = require("electron");
+let preferences;
+
+function readPreferences() {
+  // The preload runs before the frame has committed its URL. Read on the
+  // first application call so main can validate the sender's origin.
+  preferences ??= ipcRenderer.sendSync("app:read-preferences");
+  return preferences;
+}
 
 ipcRenderer.on("tray:command", (_event, command) => {
   window.postMessage({ type: "opera-tray-command", command }, "*");
 });
 
 contextBridge.exposeInMainWorld("desktopBridge", {
+  getPreference: (key) => {
+    const saved = readPreferences();
+    return saved && Object.hasOwn(saved, key) ? saved[key] : null;
+  },
+  setPreference: (key, value) => {
+    if (key !== "opera-session" && key !== "opera-theme") return;
+    const saved = readPreferences();
+    if (!saved) return;
+    if (value === null) delete saved[key];
+    else saved[key] = value;
+    ipcRenderer.send("app:write-preference", key, value);
+  },
   setNowPlaying: (title, playing) => {
     ipcRenderer.send("tray:now-playing", { title, playing });
   },

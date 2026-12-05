@@ -38,6 +38,20 @@ Var DataDirBox
   ${Loop}
 !macroend
 
+!macro ReadDataDir handle
+  StrCpy $2 ""
+  FileReadByte ${handle} $3
+  FileReadByte ${handle} $4
+  ${If} $3 == 255
+  ${AndIf} $4 == 254
+    FileReadUTF16LE ${handle} $2
+  ${Else}
+    FileSeek ${handle} 0 SET
+    FileRead ${handle} $2
+  ${EndIf}
+  !insertmacro StripTrailingNewlines
+!macroend
+
 ; ---------------------------------------------------------------------------
 ; Installer: data-directory page
 ; ---------------------------------------------------------------------------
@@ -50,9 +64,8 @@ Function DataDirPrefill
   ${If} ${FileExists} "$INSTDIR\resources\opera-music.conf"
     FileOpen $1 "$INSTDIR\resources\opera-music.conf" r
     ${If} $1 != ""
-      FileRead $1 $2
+      !insertmacro ReadDataDir $1
       FileClose $1
-      !insertmacro StripTrailingNewlines
       ${If} $2 != ""
         StrCpy $DataDir $2
       ${EndIf}
@@ -174,6 +187,12 @@ Function DataDirPageLeave
   data_dir_ok:
 FunctionEnd
 
+; A silent update must read the old config before uninstalling that version.
+!macro customInit
+  IfSilent 0 +2
+    Call DataDirPrefill
+!macroend
+
 ; After the files are extracted: persist the choice for desktop/main.cjs.
 !macro customInstall
   ${If} $DataDir == ""
@@ -197,7 +216,7 @@ FunctionEnd
   CreateDirectory "$INSTDIR\resources"
   FileOpen $0 "$INSTDIR\resources\opera-music.conf" w
   ${If} $0 != ""
-    FileWrite $0 "$DataDir" ; raw path, no newline — matches the reader
+    FileWriteUTF16LE /BOM $0 "$DataDir"
     FileClose $0
   ${Else}
     MessageBox MB_OK|MB_ICONEXCLAMATION \
@@ -222,9 +241,11 @@ FunctionEnd
 
   IfFileExists "$INSTDIR\resources\opera-music.conf" 0 done_read
     FileOpen $0 "$INSTDIR\resources\opera-music.conf" r
-    FileRead $0 $DataDir
-    FileClose $0
-    !insertmacro StripTrailingNewlines
+    ${If} $0 != ""
+      !insertmacro ReadDataDir $0
+      StrCpy $DataDir $2
+      FileClose $0
+    ${EndIf}
   done_read:
 
   ${If} $DataDir != ""

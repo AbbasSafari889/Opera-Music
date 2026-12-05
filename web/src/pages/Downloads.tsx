@@ -115,8 +115,8 @@ export function Downloads() {
   // A preview is a second <audio>; starting the main player must not leave it
   // playing underneath (the reverse is handled by the preview's onPlay).
   useEffect(() => player.subscribe((e) => {
-    if (e.type === "play") stopAudio();
-  }), [stopAudio]);
+    if (e.type === "play") audioRef.current?.pause();
+  }), []);
 
   const setAudioEl = useCallback(
     (el: HTMLAudioElement | null) => {
@@ -332,6 +332,7 @@ export function Downloads() {
         setError("A title and an artist are required.");
         return;
       }
+      const edited = { ...collection, tracks: [{ ...track, title: t, artists: [a] }] };
       // The preview already fetched it — promote that file instead of
       // downloading a second copy.
       if (
@@ -345,6 +346,7 @@ export function Downloads() {
         stopAudio();
         const promoted = await downloads.downloadFromPreview({
           folderName: "",
+          collection: edited,
           cover: coverFile,
         });
         if (promoted) {
@@ -354,7 +356,7 @@ export function Downloads() {
       }
       const ok = await downloads.start({
         url: url.trim(),
-        collection,
+        collection: edited,
         selected: [track.id],
         autoFinalize: true,
         folderName: "",
@@ -450,7 +452,15 @@ export function Downloads() {
             value={url}
             aria-label="Link to a song, album or playlist"
             disabled={resolving}
-            onChange={(e) => setUrl(e.target.value)}
+            onChange={(e) => {
+              const next = e.target.value;
+              if (next.trim() !== url.trim()) {
+                setCollection(null);
+                setError(null);
+                void downloads.discardPreview();
+              }
+              setUrl(next);
+            }}
             onKeyDown={(e) => e.key === "Enter" && !resolving && void resolve()}
           />
           <button

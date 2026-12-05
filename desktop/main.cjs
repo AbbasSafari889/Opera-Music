@@ -30,8 +30,11 @@ const APP_NAME = "Opera Music";
 // (lesson: data dir config).
 // ---------------------------------------------------------------------------
 function defaultDataDir() {
-  const docs = path.join(os.homedir(), "Documents");
-  return path.join(docs, "Opera Music");
+  const legacy = path.join(os.homedir(), "Documents", APP_NAME);
+  const native = path.join(app.getPath("documents"), APP_NAME);
+  if (fs.existsSync(path.join(legacy, "library.db")) &&
+      !fs.existsSync(path.join(native, "library.db"))) return legacy;
+  return native;
 }
 
 function resolveDataDir() {
@@ -43,7 +46,11 @@ function resolveDataDir() {
     const cfg = path.join(process.resourcesPath, "opera-music.conf");
     console.log("[desktop] CONFIG PATH:", cfg);
     try {
-      const raw = fs.readFileSync(cfg, "utf8").trim();
+      const bytes = fs.readFileSync(cfg);
+      const text = bytes[0] === 0xff && bytes[1] === 0xfe
+        ? bytes.subarray(2).toString("utf16le")
+        : bytes.toString("utf8");
+      const raw = text.trim();
       if (raw) {
         console.log("[desktop] DATA DIR (from config):", raw);
         return raw;
@@ -79,6 +86,7 @@ const READY_RE = /^OPA_SERVER_READY (\d+)$/m;
 let mainWindow = null;
 let tray = null;
 let serverProc = null;
+let appOrigin = "";
 let quitting = false;
 let nowPlayingTitle = APP_NAME;
 let isPlaying = false;
@@ -167,6 +175,7 @@ function startServer() {
       restarts = 0;
       const port = Number(m[1]);
       const url = `http://127.0.0.1:${port}`;
+      appOrigin = url;
       console.log(`[desktop] server ready on ${url}`);
       // On a restart the port differs (PORT=0), so point the existing window at
       // the new instance rather than opening a second window/tray.
@@ -293,6 +302,9 @@ function openWindow(port) {
   });
   if (st && st.maximized) mainWindow.maximize();
 
+  mainWindow.webContents.on("will-frame-navigate", (event) => {
+    if (!isAppUrl(event.url)) event.preventDefault();
+  });
   mainWindow.loadURL(url);
   // The app has no in-window browser; external links (e.g. "Open link" on the
   // Download page) belong in the user's browser. Denying every window made
@@ -390,8 +402,61 @@ function brandIconPath() {
 // ---------------------------------------------------------------------------
 // Renderer bridge (lesson 9): now-playing state flows renderer -> tray.
 // ---------------------------------------------------------------------------
-ipcMain.on("tray:now-playing", (_e, payload) => {
+function isAppUrl(url) {
+  try {
+    return new URL(url).origin === appOrigin;
+  } catch {
+    return false;
+  }
+}
+
+function isAppFrame(event) {
+  return event.sender === mainWindow?.webContents &&
+    event.senderFrame === event.sender.mainFrame &&
+    isAppUrl(event.senderFrame.url);
+}
+
+// The server gets a new HTTP origin at each start, so renderer localStorage
+// cannot retain the playback session or theme across desktop launches.
+const prefsFile = path.join(DATA_DIR, "desktop-preferences.json");
+const prefsKeys = new Set(["opera-session", "opera-theme"]);
+let prefs;
+ipcMain.on("app:read-preferences", (event) => {
+  if (!isAppFrame(event)) {
+    event.returnValue = null;
+    return;
+  }
+  if (!prefs) {
+    try {
+      const saved = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
+      prefs = Object.fromEntries([...prefsKeys]
+        .filter((key) => typeof saved?.[key] === "string")
+        .map((key) => [key, saved[key]]));
+    } catch {
+      prefs = {};
+    }
+  }
+  event.returnValue = prefs;
+});
+
+ipcMain.on("app:write-preference", (event, key, value) => {
+  if (!isAppFrame(event) || !prefsKeys.has(key) || !prefs ||
+      (value !== null && (typeof value !== "string" || value.length > 524288))) return;
+  if (value === null) delete prefs[key];
+  else prefs[key] = value;
+  const tmp = prefsFile + ".tmp";
+  try {
+    fs.writeFileSync(tmp, JSON.stringify(prefs));
+    fs.renameSync(tmp, prefsFile);
+  } catch (err) {
+    console.warn("[desktop] could not save preferences:", err.message);
+  }
+});
+
+ipcMain.on("tray:now-playing", (event, payload) => {
+  if (!isAppFrame(event)) return;
   const { title, playing } = payload || {};
+  const changed = isPlaying !== !!playing;
   nowPlayingTitle = typeof title === "string" && title.trim() ? title.trim() : APP_NAME;
   isPlaying = !!playing;
   tray?.setContextMenu(buildMenu());
@@ -399,7 +464,7 @@ ipcMain.on("tray:now-playing", (_e, payload) => {
   // Own the hardware media keys ONLY while our audio is playing — paused,
   // the keys fall back to Windows' normal routing (SMTC / mediaSession), so
   // a YouTube video in the browser keeps its own transport controls.
-  setMediaKeys(isPlaying);
+  if (changed) setMediaKeys(isPlaying);
 });
 
 ipcMain.handle("app:get-data-dir", () => DATA_DIR);
