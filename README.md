@@ -1,13 +1,25 @@
+<div align="center">
+
+<img src="Icon/Opera%20Music%20Icon.png" alt="Opera Music" width="88" />
+
 # Opera Music
 
+**A lightweight, 100% local-first music player and library manager for Windows and the Web.**
+
+[![CI](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml)
+[![Release](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml)
 [![Version](https://img.shields.io/badge/Version-1.8.9-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
-[![Test Suite](https://img.shields.io/badge/Tests-464%20Passing-brightgreen.svg)](#tests)
+[![Python](https://img.shields.io/badge/Python%20Engine-%E2%89%A5%203.12-3776AB.svg)](#the-engine)
 [![Author](https://img.shields.io/badge/Author-%E3%83%A8%E3%83%AB%E3%83%8C%E3%82%A4%7CYorunuito-blueviolet.svg)](#license)
 [![License](https://img.shields.io/badge/License-GPL--3.0-blue.svg)](LICENSE)
 [![Font License](https://img.shields.io/badge/Font%20License-OFL%201.1-lightgrey.svg)](web/public/fonts/LICENSE-FONTS.txt)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-purple.svg)](#12--security--privacy-notes)
+
+[Download v1.8.9](#pre-built-binaries-windows) · [Quick Start](#development) · [Architecture](#1--architecture) · [CI & Releases](#ci--automated-releases) · [REST API](#rest-api-reference) · [Troubleshooting](#troubleshooting)
+
+</div>
 
 **Opera Music** is a lightweight, local-first music player and library manager for **Windows** and the **Web** created by **ヨルヌイ|Yorunuito**. Your library database, metadata edits,
 cover art and downloads all live **on your disk** — no accounts, no cloud, no uploads, and
@@ -47,6 +59,24 @@ no telemetry of any kind. It runs two ways:
 > **Node.js ≥ 22.13.0** (or ≥ 23.4.0). Run `node --version` first. The rest of the stack
 > needs no native modules — everything is pure JavaScript/TypeScript.
 
+### What's New in v1.8.9
+
+- **39-bug stability & hardening sweep** across `server/`, `engine/`, `web/`, `desktop/`, and the NSIS installer.
+- **Automated GitHub Actions CI & Windows Releases** ([`ci.yml`](.github/workflows/ci.yml), [`release.yml`](.github/workflows/release.yml)) — every commit and `v*` tag is verified across all test suites and packaged on `windows-latest` with `SHA256SUMS.txt`.
+- **Stronger security & validation:** strict LAN Host/Origin gate with safe mDNS (`<host>.local`) & bracketed IPv6 support, MIME + magic-byte cover verification (`415` on invalid uploads), and `sources` URL allowlist validation on `/api/download/start`.
+- **Library & UI reliability:** cycle-safe `app_folders` tree traversal, blank `artist`/`album` overrides preserved across rescans, deduplicated `reorderSongs`, and hardened download engine error/cancellation handling.
+
+<details>
+<summary>Verified test coverage in v1.8.9</summary>
+
+- **Python engine (`pytest`):** 201 tests passing (`engine/tests/`, including `test_v189.py`)
+- **End-to-end self-check (`npm test`):** `scripts/selfcheck.cjs`
+- **Bug-hunt suite (`npm run test:hunt`):** 93 checks (`scripts/test_bug_hunt.cjs`)
+- **Regression sweep (`npm run test:sweep`):** 66 + 1.8.9 checks (`scripts/test_fixes_sweep.cjs`)
+- **v1.8.9 behavioral tests (`node scripts/test_v189.cjs`):** Host gate, query validation, cover MIME/magic bytes, overrides, cycles, and reorder dedup
+
+</details>
+
 ---
 
 ## Contents
@@ -55,6 +85,8 @@ no telemetry of any kind. It runs two ways:
 - [2 · Repository layout](#2--repository-layout)
 - [3 · Key modules](#3--key-modules)
 - [4 · Run & build commands](#4--run--build-commands)
+  - [Pre-built Binaries (Windows)](#pre-built-binaries-windows)
+  - [CI & Automated Releases](#ci--automated-releases)
 - [5 · Music playback logic](#5--music-playback-logic)
 - [6 · Folder & favorites management](#6--folder--favorites-management)
 - [7 · Cover art handling](#7--cover-art-handling)
@@ -136,6 +168,7 @@ HTTP URL.
 
 ```
 opera-music/
+├── .github/workflows/        # GitHub Actions CI (ci.yml) & Windows Release (release.yml)
 ├── package.json              # npm workspaces (server + web + desktop) + root scripts
 ├── README.md
 ├── data/                     # RUNTIME local storage (gitignored; the desktop app uses
@@ -153,24 +186,25 @@ opera-music/
 ├── scripts/                  # build & test tooling
 │   ├── selfcheck.cjs         #   end-to-end suite against a throwaway data dir (npm test)
 │   ├── test_bug_hunt.cjs     #   the 93-check bug hunt: static proof + live HTTP sweep
-│   ├── test_fixes_sweep.cjs  #   66-check regression test: 32 original + 1.8.4/1.8.5 fixes
+│   ├── test_fixes_sweep.cjs  #   66 + 1.8.9 regression checks (npm run test:sweep)
+│   ├── test_v189.cjs         #   v1.8.9 behavioral security & library regression tests
 │   ├── stage-server-deps.cjs #   prod dependency closure → server/dist/node_modules
 │   ├── stage-engine-runtime.cjs # bundled Python/ffmpeg/node + relocation smoke test
 │   ├── generate-icons.cjs    #   Icon/*.png → build/icon.ico
 │   └── after-pack.cjs        #   alias → desktop/scripts/after-pack.cjs
 │
-├── build/                    # generated icons, custom NSIS installer script,
-│   └── installer.nsh         #   staged engine runtime (gitignored except installer.nsh)
+├── build/                    # tracked: icon.ico, icon.png, installer.nsh
+│                             # gitignored (generated by npm run dist): engine-runtime/, engine-bin/
 │
 ├── Icon/                     # source artwork (PNG + SVG)
 │
-├── engine/                   # VENDORED download engine ([Unstream](https://github.com/amiralibg/unstream) by Amirali Beigi, Python, MIT)
-│   ├── README.md             #   engine technical documentation ([engine/README.md](engine/README.md))
-│   ├── LICENSE               #   MIT license ([engine/LICENSE](engine/LICENSE))
+├── engine/                   # VENDORED download engine (Unstream by Amirali Beigi, Python, MIT)
+│   ├── README.md             #   engine technical documentation
+│   ├── LICENSE               #   MIT license
 │   ├── app/                  #   FastAPI: resolve · search · download · jobs · lyrics
 │   │                         #   providers: deezer · itunes · soundcloud · embed · ytdlp
 │   │                         #   infra: net (proxy) · limits · analytics · library
-│   ├── tests/                #   pytest suite (cancel races, sweeper, lyrics, jail, …)
+│   ├── tests/                #   201-test pytest suite (cancel races, sweeper, lyrics, jail, test_v189.py)
 │   ├── pyproject.toml        #   deps: fastapi, uvicorn, yt-dlp, mutagen, …
 │   └── uv.lock               #   .venv is created from this on first use (gitignored)
 │
@@ -198,6 +232,7 @@ opera-music/
 │           ├── metadataService.ts   # music-metadata parsing
 │           ├── coverService.ts      # cover persistence (user-set vs embedded)
 │           ├── libraryService.ts    # songs CRUD, folders, tree, reorder, play history
+│           ├── libraryExclusive.ts  # restore / finalize mutual-exclusion lock
 │           ├── settingsService.ts   # key/value JSON settings
 │           ├── downloadService.ts   # finalize: stage → downloads → import → file
 │           ├── restoreService.ts    # backup zip export / import + path remap
@@ -257,14 +292,15 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.9** are on the
+Ready-to-run Windows x64 packages for **v1.8.9** are built automatically on GitHub Actions (`windows-latest`) and published to the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
-(building locally writes the same two files to `release/`):
+(building locally writes the same installers to `release/`):
 
 | Package | Description |
 |---|---|
 | [`Opera-Music-Setup-1.8.9.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/Opera-Music-Setup-1.8.9.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
 | [`Opera-Music-Portable-1.8.9.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/Opera-Music-Portable-1.8.9.exe) | **Portable Executable:** Standalone single-file, zero installation required |
+| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
 
 When upgrading, keep the same data directory to open your existing library,
 favorites, folders, play history, and covers. The installer remembers the
@@ -341,19 +377,27 @@ static** checks that pin the exact code shape of the UI/Electron fixes a headles
 cannot observe (CoverArt recovery, keyboard guards, tray lifecycle, toast layout,
 service worker, ARIA structure).
 
-The **1.8.5 regression sweep** checks the 32 original structural/behavioral fixes,
-all 20 fixes from the 1.8.4 audit, and the 1.8.5 app-wide focus change (1.8.6's
-hardening rides the same suites — the bug-hunt and selfcheck cover its fixes):
+The **regression sweep** checks the 32 original structural/behavioral fixes,
+all 20 fixes from the 1.8.4 audit, the 1.8.5 app-wide focus change, and the 1.8.9
+security and library fixes:
 
 ```bash
-npm run test:sweep    # runs scripts/test_fixes_sweep.cjs (66 checks)
+npm run test:sweep        # runs scripts/test_fixes_sweep.cjs (66 + 1.8.9 checks)
+node scripts/test_v189.cjs # v1.8.9 behavioral tests (requires npm run build)
 ```
 
-The engine ships with its own pytest suite:
+The engine ships with its own 201-test pytest suite:
 
 ```bash
 cd engine && uv run pytest -q
 ```
+
+### CI & Automated Releases
+
+Two GitHub Actions workflows keep every commit and release verified on `windows-latest`:
+
+- **CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)):** runs on every push/PR to `main` (and `workflow_dispatch`) — installs Node 24 + Python 3.12 + `uv`, typechecks `server`/`web`/`desktop`, runs `npm run build`, and executes `pytest`, `npm test`, `npm run test:hunt`, `npm run test:sweep`, and `node scripts/test_v189.cjs`.
+- **Release ([`.github/workflows/release.yml`](.github/workflows/release.yml)):** triggers on `v*` tag pushes (or `workflow_dispatch`) — verifies version parity across all `package.json` manifests, runs the full test suite, builds the Windows NSIS + Portable installers via `npm run dist` (including the bare-`PATH` relocation smoke test), generates `SHA256SUMS.txt`, and publishes the GitHub Release.
 
 ### Exposing the app on your LAN
 
@@ -724,7 +768,7 @@ indexes are created, and — because installing a new version must never cost th
 a **rolling `library.db.bak` snapshot is taken before the first schema upgrade** of a
 session (fresh databases and no-op boots skip it).
 
-**Updating is in-place.** 1.8.4, 1.8.5 and 1.8.6 add no table or column, so an
+**Updating is in-place.** 1.8.4–1.8.9 add no breaking table or column changes, so an
 existing 1.8.x `library.db` opens unchanged; the installer keeps the data folder
 chosen previously, and the pre-update snapshot still runs before any future
 column migration.
@@ -850,8 +894,13 @@ only) · `plays` (play_count, played only) · default (artist, album, track, tit
   telemetry, no cloud, no accounts.
 - The API binds `127.0.0.1` by default precisely because it has **no authentication**;
   LAN exposure is an explicit `OPERA_HOST` opt-in (see [LAN](#exposing-the-app-on-your-lan)).
+  Even with LAN mode enabled, the Host/Origin gate only accepts loopback, the machine's
+  `<host>.local` mDNS name, and bracketed IPv6 literals — spoofed host headers return `403`.
 - `express.json({ limit: "1mb" })` caps request bodies; cover uploads are capped at 25 MB
-  **while streaming**; backup uploads at 64 GB (streamed to disk, never held in memory).
+  **while streaming** and validated against both MIME type and magic bytes (`415` on invalid
+  uploads such as SVG); backup uploads are capped at 64 GB (streamed to disk, never held in memory).
+- `POST /api/download/start` validates `sources` URLs against an explicit `http:`/`https:`
+  allowlist before forwarding to the engine.
 - Audio and cover routes resolve paths from the DB (never from user-supplied path strings),
   avoiding arbitrary file reads.
 - Download paths coming back from the engine over HTTP are **jailed** to
@@ -906,6 +955,13 @@ previously regressed, and each fails the suite if it is reintroduced:
 | A cancel settles immediately, never feeds retries, and cannot be revived by a concurrent retry | The engine's generation-counter contract (see `engine/tests/test_jobs_cancel.py`) |
 | `GET /api/settings/export/status` reports the finished export (`bytes`, `total`, `finishedAt`) | The progress bar and the finish toast are driven entirely by this endpoint |
 | `?folders=abc` → 400 and `?folders=999999` → 404 on export | A scoped export must never silently fall back to "everything" |
+| mDNS `<machine>.local` and IPv6 literals pass the LAN Host gate while spoofed `evil.<machine>` returns `403` | Prevents DNS-rebinding / host-spoofing without breaking local LAN playback |
+| Invalid `appFolderId` query parameter returns `400` | Avoids silently dropping the filter and returning the whole library |
+| Untrusted `sources` URLs in `POST /api/download/start` are rejected with `400` | Prevents non-HTTP/unsupported URLs from reaching the download engine |
+| Invalid cover MIME types or magic bytes (e.g. `image/svg+xml`) return `415` | Rejects active SVG/script payloads and mismatched binary uploads |
+| Blank `artist` / `album` overrides survive rescans (`""` stored) | Clearing a tag in the app must not silently revert to file tags on rescan |
+| Cyclic `app_folders` references cannot crash `getFolderTree()` | Guards against stack overflow if parent pointers form a cycle |
+| `reorderSongs` deduplicates IDs cleanly | Prevents duplicate IDs in reorder payloads from corrupting `sort_order` |
 
 `display_title` also survives user edits: the rescan upsert uses
 `COALESCE(title_override, excluded.display_title)`, so a rename made in the app is
