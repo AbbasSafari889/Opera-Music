@@ -1,84 +1,20 @@
 import { Router } from "express";
 import { handle } from "./helpers.js";
 import { getAppFolder } from "../services/libraryService.js";
-import { getSettings, trimServerMemory, updateSettings } from "../services/settingsService.js";
+import {
+  getSettings,
+  sanitizeSettingsPatch,
+  trimServerMemory,
+  updateSettings,
+} from "../services/settingsService.js";
 import {
   getBackupProgress,
   receiveAndRestore,
   RestoreError,
   streamBackup,
 } from "../services/restoreService.js";
-import type { Settings, ShortcutAction } from "../types.js";
 
 export const settingsRouter = Router();
-
-// Allow only known settings keys through — prevents arbitrary keys from
-// polluting the JSON blob in the database.
-const ALLOWED_KEYS: ReadonlyArray<keyof Settings> = [
-  "volume",
-  "repeatMode",
-  "shuffle",
-  "gamingMode",
-  "scanDir",
-  "shortcuts",
-];
-
-const SHORTCUT_ACTIONS: ReadonlyArray<ShortcutAction> = [
-  "togglePlay",
-  "next",
-  "prev",
-  "seekBack",
-  "seekFwd",
-  "search",
-];
-
-function sanitizePatch(body: unknown): Partial<Settings> {
-  if (!body || typeof body !== "object") return {};
-  const src = body as Record<string, unknown>;
-  const out: Partial<Settings> = {};
-  for (const key of ALLOWED_KEYS) {
-    if (!(key in src)) continue;
-    const v = src[key];
-    switch (key) {
-      case "volume":
-        if (typeof v === "number" && Number.isFinite(v)) out.volume = Math.max(0, Math.min(1, v));
-        break;
-      case "repeatMode":
-        if (v === "off" || v === "all" || v === "one") out.repeatMode = v;
-        break;
-      case "shuffle":
-        if (typeof v === "number") out.shuffle = v ? 1 : 0;
-        else if (typeof v === "boolean") out.shuffle = v ? 1 : 0;
-        break;
-      case "gamingMode":
-        if (typeof v === "number") out.gamingMode = v ? 1 : 0;
-        else if (typeof v === "boolean") out.gamingMode = v ? 1 : 0;
-        break;
-      case "scanDir":
-        // Cap the length so an unbounded string can never bloat the settings
-        // blob (Windows paths are well under 1 KB even for deep trees).
-        if (typeof v === "string" && v.length <= 4096) out.scanDir = v;
-        break;
-      case "shortcuts": {
-        // Only known actions, only sane combo strings — no arbitrary keys/values.
-        if (v && typeof v === "object" && !Array.isArray(v)) {
-          const src2 = v as Record<string, unknown>;
-          const clean: Partial<Record<ShortcutAction, string>> = {};
-          for (const action of SHORTCUT_ACTIONS) {
-            const combo = src2[action];
-            if (typeof combo === "string") {
-              const trimmed = combo.trim();
-              if (trimmed.length >= 1 && trimmed.length <= 40) clean[action] = trimmed;
-            }
-          }
-          out.shortcuts = clean;
-        }
-        break;
-      }
-    }
-  }
-  return out;
-}
 
 // GET /api/settings
 settingsRouter.get(
@@ -92,7 +28,7 @@ settingsRouter.get(
 settingsRouter.patch(
   "/",
   handle(async (req, res) => {
-    const patch = sanitizePatch(req.body);
+    const patch = sanitizeSettingsPatch(req.body);
     const settings = updateSettings(patch);
     res.json({ settings });
   }),

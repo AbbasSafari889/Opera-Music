@@ -312,6 +312,8 @@ export const api = {
   updateSettings: (patch: Partial<Settings>) =>
     request<{ settings: Settings }>(`/api/settings`, json("PATCH", patch)),
 
+  trimMemory: () => request<{ ok: boolean }>(`/api/settings/trim`, { method: "POST" }),
+
   /** Upload raw cover bytes (image or MP4 video) for a song. */
   uploadCover: async (id: number, blob: Blob, mime: string) => {
     const res = await fetch(`/api/covers/${id}`, {

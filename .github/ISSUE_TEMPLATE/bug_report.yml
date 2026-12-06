@@ -1,0 +1,44 @@
+name: Bug Report
+description: Report a bug in Opera Music (Windows desktop, Web, or download engine)
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Opera Music Version
+      placeholder: "e.g. 1.9.1"
+    validations:
+      required: true
+  - type: dropdown
+    id: environment
+    attributes:
+      label: Environment
+      options:
+        - Windows 11 (Installer / Setup)
+        - Windows 11 (Portable)
+        - Windows 10 (Installer / Setup)
+        - Windows 10 (Portable)
+        - Web / Local Node.js Server
+    validations:
+      required: true
+  - type: textarea
+    id: description
+    attributes:
+      label: What happened?
+      description: A clear description of the bug and what you expected to happen.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open ...
+        2. Click ...
+        3. See error ...
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant logs or screenshots
+      description: Paste any error messages or console output (avoid sharing personal paths if sensitive).

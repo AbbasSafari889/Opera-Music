@@ -467,6 +467,28 @@ export function Settings() {
               purges caches when hidden, disables animations &amp; blur effects, stops idle
               background services, and lowers CPU priority. Downloads stay fully active.
             </p>
+            {settings.gamingMode === 1 && gamingInfo?.ultraLowRamBoot && (
+              <div className="form-actions" style={{ marginTop: 10 }}>
+                <span className="hint" style={{ color: "var(--green)" }}>
+                  Ultra-Low RAM active (GPU process disabled)
+                </span>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={async () => {
+                    window.desktopBridge?.clearRendererCache?.();
+                    try {
+                      await api.trimMemory();
+                      toast("Memory & caches trimmed");
+                    } catch {
+                      toast("Could not trim server memory", "error");
+                    }
+                  }}
+                >
+                  Free RAM now
+                </button>
+              </div>
+            )}
             {settings.gamingMode === 1 && gamingInfo && !gamingInfo.ultraLowRamBoot && window.desktopBridge?.relaunchApp && (
               <div className="form-actions" style={{ marginTop: 10 }}>
                 <button
@@ -478,6 +500,20 @@ export function Settings() {
                 </button>
                 <span className="hint">
                   Disables the Chromium GPU process to free an extra ~100+ MB RAM &amp; VRAM.
+                </span>
+              </div>
+            )}
+            {settings.gamingMode === 0 && gamingInfo?.ultraLowRamBoot && window.desktopBridge?.relaunchApp && (
+              <div className="form-actions" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => window.desktopBridge?.relaunchApp?.()}
+                >
+                  Restart to restore GPU
+                </button>
+                <span className="hint">
+                  Re-enables hardware acceleration for normal visual performance.
                 </span>
               </div>
             )}

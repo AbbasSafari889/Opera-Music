@@ -6,8 +6,8 @@
 
 **A lightweight, 100% local-first music player and library manager for Windows and the Web.**
 
-[![CI](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml)
-[![Release](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml)
+[![CI](https://github.com/Yorunuito/Opera-Music/actions/workflows/ci.yml/badge.svg)](https://github.com/Yorunuito/Opera-Music/actions/workflows/ci.yml)
+[![Release](https://github.com/Yorunuito/Opera-Music/actions/workflows/release.yml/badge.svg)](https://github.com/Yorunuito/Opera-Music/actions/workflows/release.yml)
 [![Version](https://img.shields.io/badge/Version-1.9.1-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%2010%2F11%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
@@ -176,6 +176,9 @@ HTTP URL.
 ```
 opera-music/
 ├── .github/workflows/        # GitHub Actions CI (ci.yml) & Windows Release (release.yml)
+├── .editorconfig             # consistent UTF-8, LF & indentation rules
+├── CONTRIBUTING.md           # workspace guide, conventions & extension points
+├── SECURITY.md               # local-first security model & reporting
 ├── package.json              # npm workspaces (server + web + desktop) + root scripts
 ├── README.md
 ├── data/                     # RUNTIME local storage (gitignored; the desktop app uses
@@ -185,6 +188,7 @@ opera-music/
 │   └── unstream-jobs/        #   engine staging (jail-checked; swept after 72 h)
 │
 ├── desktop/                  # Electron shell + tray (CommonJS main/preload)
+│   ├── lib/                  #   modular stores (preferences.cjs, windowState.cjs)
 │   ├── main.cjs              #   spawns the server child, BrowserWindow, tray lifecycle
 │   ├── preload.cjs           #   contextBridge: setNowPlaying / getDataDir / commands
 │   ├── scripts/after-pack.cjs#   rcedit: icon + version metadata into the exe
@@ -301,16 +305,16 @@ opera-music/
 ### Pre-built Binaries (Windows)
 
 Ready-to-run **Windows 10 (64-bit) & Windows 11** packages for **v1.9.1** are built automatically on GitHub Actions (`windows-latest`) and published to the
-[Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
+[Releases page](https://github.com/Yorunuito/Opera-Music/releases/latest)
 (building locally writes the same installers to `release/`):
 
 > **Windows 7 / 8 / 8.1 note:** Electron (Chromium), Node.js 22+, and Python 3.12+ require Windows 10 or Windows 11. The installer checks the OS version cleanly on launch; on older Windows machines you can still access Opera Music over your LAN from a modern browser.
 
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.9.1.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/Opera-Music-Setup-1.9.1.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
-| [`Opera-Music-Portable-1.9.1.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/Opera-Music-Portable-1.9.1.exe) | **Portable Executable:** Standalone single-file, zero installation required |
-| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
+| [`Opera-Music-Setup-1.9.1.exe`](https://github.com/Yorunuito/Opera-Music/releases/download/v1.9.1/Opera-Music-Setup-1.9.1.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
+| [`Opera-Music-Portable-1.9.1.exe`](https://github.com/Yorunuito/Opera-Music/releases/download/v1.9.1/Opera-Music-Portable-1.9.1.exe) | **Portable Executable:** Standalone single-file, zero installation required |
+| [`SHA256SUMS.txt`](https://github.com/Yorunuito/Opera-Music/releases/download/v1.9.1/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
 
 When upgrading, keep the same data directory to open your existing library,
 favorites, folders, play history, and covers. The installer remembers the

@@ -83,6 +83,7 @@ let lastSpawnError = "";
 let needsHealthCheck = false;
 const activeJobs = new Set<string>();
 let lastActivityAt = 0;
+let inFlightCalls = 0;
 let idleTimer: ReturnType<typeof setInterval> | null = null;
 
 function freePort(): Promise<number> {
@@ -439,17 +440,21 @@ export function stopEngine(): void {
  * it lazily via ensureEngine().
  */
 export async function stopEngineIfIdle(minIdleMs = 30_000): Promise<boolean> {
-  if (!child || UNSTREAM_URL) return false;
+  if (!child || UNSTREAM_URL || inFlightCalls > 0) return false;
   if (Date.now() - lastActivityAt < minIdleMs) return false;
   for (const jobId of [...activeJobs]) {
     try {
-      const job = await call<UnstreamJob>(`/api/jobs/${jobId}`, undefined, 5_000);
+      const job = await call<UnstreamJob>(`/api/jobs/${jobId}`, undefined, 5_000, false);
       if (job.finished) activeJobs.delete(jobId);
-    } catch {
-      activeJobs.delete(jobId);
+    } catch (err) {
+      if (err instanceof UnstreamHttpError && err.status === 404) {
+        activeJobs.delete(jobId);
+      } else {
+        return false;
+      }
     }
   }
-  if (activeJobs.size > 0) return false;
+  if (activeJobs.size > 0 || inFlightCalls > 0) return false;
   stopEngine();
   return true;
 }
@@ -490,8 +495,13 @@ export async function engineStatus(): Promise<EngineStatus> {
 
 // ---- HTTP client ----
 
-async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): Promise<T> {
-  lastActivityAt = Date.now();
+async function call<T>(
+  route: string,
+  init?: RequestInit,
+  timeoutMs = 60_000,
+  trackActivity = true,
+): Promise<T> {
+  if (trackActivity) lastActivityAt = Date.now();
   let url: string;
   try {
     url = await ensureEngine();
@@ -500,6 +510,7 @@ async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): P
     throw new EngineUnavailableError(err instanceof Error ? err.message : String(err));
   }
   let res: Response;
+  inFlightCalls += 1;
   try {
     res = await fetch(`${url}${route}`, { ...init, signal: AbortSignal.timeout(timeoutMs) });
     needsHealthCheck = false;
@@ -514,6 +525,9 @@ async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): P
     throw new EngineUnavailableError(
       `Could not reach the download engine: ${err instanceof Error ? err.message : String(err)}`,
     );
+  } finally {
+    inFlightCalls = Math.max(0, inFlightCalls - 1);
+    if (trackActivity) lastActivityAt = Date.now();
   }
   const body = (await res.json().catch(() => ({}))) as T & { detail?: string };
   if (!res.ok) {

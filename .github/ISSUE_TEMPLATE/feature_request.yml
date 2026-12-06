@@ -1,0 +1,17 @@
+name: Feature Request
+description: Suggest an improvement or new capability for Opera Music
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Feature summary
+      description: Describe the feature or improvement you would like to see.
+    validations:
+      required: true
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Why is this useful?
+      description: Explain how this helps your workflow or listening experience.

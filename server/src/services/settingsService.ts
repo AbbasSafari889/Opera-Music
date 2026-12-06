@@ -1,7 +1,7 @@
 import os from "node:os";
 import { getDb } from "../db.js";
 import { setEngineIdleShutdown, stopEngineIfIdle } from "./unstreamService.js";
-import type { Settings } from "../types.js";
+import type { Settings, ShortcutAction } from "../types.js";
 
 /**
  * Settings are stored as JSON-encoded strings keyed by name in the settings
@@ -15,6 +15,76 @@ const DEFAULTS: Settings = {
   scanDir: "",
   shortcuts: {},
 };
+
+const ALLOWED_KEYS: ReadonlyArray<keyof Settings> = [
+  "volume",
+  "repeatMode",
+  "shuffle",
+  "gamingMode",
+  "scanDir",
+  "shortcuts",
+];
+
+const SHORTCUT_ACTIONS: ReadonlyArray<ShortcutAction> = [
+  "togglePlay",
+  "next",
+  "prev",
+  "seekBack",
+  "seekFwd",
+  "search",
+];
+
+/**
+ * Validate and clamp a partial settings object (used by both PATCH /api/settings
+ * and getSettings() so corrupted DB values degrade safely to defaults).
+ */
+export function sanitizeSettingsPatch(body: unknown): Partial<Settings> {
+  if (!body || typeof body !== "object" || Array.isArray(body)) return {};
+  const src = body as Record<string, unknown>;
+  const out: Partial<Settings> = {};
+  for (const key of ALLOWED_KEYS) {
+    if (!(key in src)) continue;
+    const v = src[key];
+    switch (key) {
+      case "volume":
+        if (typeof v === "number" && Number.isFinite(v)) out.volume = Math.max(0, Math.min(1, v));
+        break;
+      case "repeatMode":
+        if (v === "off" || v === "all" || v === "one") out.repeatMode = v;
+        break;
+      case "shuffle":
+        if (typeof v === "number") out.shuffle = v ? 1 : 0;
+        else if (typeof v === "boolean") out.shuffle = v ? 1 : 0;
+        break;
+      case "gamingMode":
+        if (typeof v === "number") out.gamingMode = v ? 1 : 0;
+        else if (typeof v === "boolean") out.gamingMode = v ? 1 : 0;
+        break;
+      case "scanDir":
+        // Cap the length so an unbounded string can never bloat the settings
+        // blob (Windows paths are well under 1 KB even for deep trees).
+        if (typeof v === "string" && v.length <= 4096) out.scanDir = v;
+        break;
+      case "shortcuts": {
+        // Only known actions, only sane combo strings — no arbitrary keys/values.
+        if (v && typeof v === "object" && !Array.isArray(v)) {
+          const src2 = v as Record<string, unknown>;
+          const clean: Partial<Record<ShortcutAction, string>> = {};
+          for (const action of SHORTCUT_ACTIONS) {
+            const combo = src2[action];
+            if (typeof combo === "string") {
+              const trimmed = combo.trim();
+              if (trimmed.length >= 1 && trimmed.length <= 40) clean[action] = trimmed;
+            }
+          }
+          out.shortcuts = clean;
+        }
+        break;
+      }
+    }
+  }
+  return out;
+}
 
 const getStmt = () => getDb().prepare("SELECT value FROM settings WHERE key = ?");
 const setStmt = () =>
@@ -37,12 +107,7 @@ export function getSettings(): Settings {
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
       return { ...DEFAULTS };
     }
-    const stored = parsed as Record<string, unknown>;
-    const merged: Record<string, unknown> = { ...DEFAULTS };
-    for (const key of Object.keys(DEFAULTS)) {
-      if (key in stored) merged[key] = stored[key];
-    }
-    return merged as unknown as Settings;
+    return { ...DEFAULTS, ...sanitizeSettingsPatch(parsed) };
   } catch {
     return { ...DEFAULTS };
   }

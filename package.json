@@ -26,9 +26,13 @@
     "dist": "npm run build && npm run stage:deps && npm run stage:engine && npm run dist -w desktop",
     "stage:deps": "node scripts/stage-server-deps.cjs",
     "stage:engine": "node scripts/stage-engine-runtime.cjs",
+    "typecheck": "npm run typecheck -w server && npm run typecheck -w web && npm run typecheck -w desktop",
     "test": "npm run build && node scripts/selfcheck.cjs",
     "test:hunt": "npm run build && node scripts/test_bug_hunt.cjs",
-    "test:sweep": "node scripts/test_fixes_sweep.cjs"
+    "test:sweep": "node scripts/test_fixes_sweep.cjs",
+    "test:v189": "node scripts/test_v189.cjs",
+    "test:all": "npm run typecheck && npm test && npm run test:hunt && npm run test:sweep && npm run test:v189",
+    "check": "npm run typecheck && npm run build && npm run test:sweep"
   },
   "devDependencies": {
     "concurrently": "^9.1.0",

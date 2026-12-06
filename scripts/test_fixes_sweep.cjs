@@ -228,7 +228,8 @@ checkPattern("engine/app/analytics.py", [/max\(0, min\(limit, 1000\)\)/]);
 checkPattern("web/src/audio/player.ts", [/this\.el\.error !== null/]);
 checkPattern("web/src/components/ContextMenu.tsx", [/if \(exiting\) return;/]);
 checkPattern("web/src/shortcuts.ts", [/else if \(e\.code && e\.code\.startsWith\("Key"\)\)/]);
-checkPattern("desktop/main.cjs", [/getNormalBounds\(\)/, /prevAppOrigin/]);
+checkPattern("desktop/main.cjs", [/prevAppOrigin/, /lib\/preferences\.cjs/, /lib\/windowState\.cjs/]);
+checkPattern("desktop/lib/windowState.cjs", [/getNormalBounds\(\)/]);
 checkPattern("build/installer.nsh", [/desktop-preferences\.json/]);
 
 // ===========================================================================
@@ -252,14 +253,20 @@ checkPattern("desktop/package.json", [/brand\/icon\.ico/, /uninstallDisplayName/
 // ===========================================================================
 // Gaming Mode — low RAM/CPU/GPU optimization + offscreen/hidden video pause
 // ===========================================================================
-checkPattern("server/src/routes/settings.ts", [/"gamingMode"/, /case "gamingMode":/, /"\/trim"/]);
+checkPattern("server/src/routes/settings.ts", [/sanitizeSettingsPatch/, /"\/trim"/]);
 checkPattern("server/src/services/settingsService.ts", [
+  /export function sanitizeSettingsPatch/,
   /applyServerPerformanceProfile/,
   /PRAGMA shrink_memory/,
   /PRAGMA cache_size = -512/,
   /PRIORITY_BELOW_NORMAL/,
 ]);
-checkPattern("server/src/services/unstreamService.ts", [/stopEngineIfIdle/, /setEngineIdleShutdown/]);
+checkPattern("server/src/services/unstreamService.ts", [
+  /stopEngineIfIdle/,
+  /setEngineIdleShutdown/,
+  /inFlightCalls/,
+  /err instanceof UnstreamHttpError && err\.status === 404/,
+]);
 checkPattern("desktop/main.cjs", [
   /app:set-gaming-mode/,
   /window:visibility/,
@@ -268,14 +275,24 @@ checkPattern("desktop/main.cjs", [
   /renderer-process-limit/,
   /PRIORITY_BELOW_NORMAL/,
   /Gaming Mode/,
+  /req\.on\("timeout", \(\) => req\.destroy\(\)\)/,
 ]);
+checkPattern("desktop/package.json", [/lib\/\*\*\/\*\.cjs/]);
 checkPattern("desktop/preload.cjs", [/webFrame\.clearCache/, /app:get-gaming-info/, /app:relaunch/]);
+checkPattern("web/src/components/ErrorBoundary.tsx", [/componentDidCatch/, /Reload Opera Music/]);
+checkPattern("web/src/main.tsx", [/ErrorBoundary/]);
 checkPattern("web/src/App.tsx", [/gaming-hibernated/, /clearRendererCache/]);
 checkPattern("web/src/hooks/useVideoActivity.ts", [/IntersectionObserver/, /\.pause\(\)/]);
 checkPattern("web/src/components/CoverArt.tsx", [/useVideoActivity/, /usePageVisible/]);
 checkPattern("web/src/pages/Folders.tsx", [/useVideoActivity/, /usePageVisible/]);
 checkPattern("web/src/styles/global.css", [/\[data-gaming="1"\]/, /backdrop-filter: none !important/, /\.app\.gaming-hibernated/]);
-checkPattern("web/src/pages/Settings.tsx", [/gaming-mode-toggle/, /aria-checked=\{!!settings\.gamingMode\}/]);
+checkPattern("web/src/pages/Settings.tsx", [
+  /gaming-mode-toggle/,
+  /aria-checked=\{!!settings\.gamingMode\}/,
+  /Ultra-Low RAM active/,
+  /Free RAM now/,
+  /Restart to restore GPU/,
+]);
 checkPattern("web/src/components/AppHeader.tsx", [/hd-gaming/, /GamepadIcon/]);
 
 console.log("All 66 + 1.8.9 + 1.9.0 + Gaming Mode sweep checks verified successfully!");

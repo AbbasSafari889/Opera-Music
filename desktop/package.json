@@ -9,7 +9,7 @@
   "scripts": {
     "start": "electron .",
     "dist": "electron-builder --win",
-    "typecheck": "node --check main.cjs && node --check preload.cjs"
+    "typecheck": "node --check main.cjs && node --check preload.cjs && node --check lib/preferences.cjs && node --check lib/windowState.cjs"
   },
   "devDependencies": {
     "electron": "^43.3.0",
@@ -30,6 +30,7 @@
     "files": [
       "main.cjs",
       "preload.cjs",
+      "lib/**/*.cjs",
       "!**/node_modules/**/*"
     ],
     "extraResources": [

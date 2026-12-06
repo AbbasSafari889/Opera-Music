@@ -168,6 +168,16 @@ async function main() {
     assert.equal(s2.status, 200);
     assert.equal(s2.body.settings.gamingMode, 0);
 
+    // 9. Corrupted settings JSON in SQLite degrades safely to defaults
+    getDb()
+      .prepare("INSERT OR REPLACE INTO settings (key, value) VALUES ('app', ?)")
+      .run(JSON.stringify({ volume: "bad", gamingMode: "nope", repeatMode: "invalid" }));
+    const sCorrupt = await req("GET", "/api/settings", { headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(sCorrupt.status, 200);
+    assert.equal(sCorrupt.body.settings.volume, 0.8);
+    assert.equal(sCorrupt.body.settings.gamingMode, 0);
+    assert.equal(sCorrupt.body.settings.repeatMode, "off");
+
     console.log("All v1.8.9 behavioral tests passed!");
   } finally {
     await new Promise((resolve) => server.close(resolve));

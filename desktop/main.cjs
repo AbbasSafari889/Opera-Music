@@ -18,8 +18,11 @@ const {
 } = require("electron");
 const { spawn } = require("node:child_process");
 const fs = require("node:fs");
+const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
+const { createPreferencesStore } = require("./lib/preferences.cjs");
+const { createWindowStateStore } = require("./lib/windowState.cjs");
 
 const APP_NAME = "Opera Music";
 
@@ -112,19 +115,10 @@ const WEB_DIR = app.isPackaged
 
 const READY_RE = /^OPA_SERVER_READY (\d+)$/m;
 
-const prefsFile = path.join(DATA_DIR, "desktop-preferences.json");
-const prefsKeys = new Set(["opera-session", "opera-theme", "opera-gaming-mode"]);
+const prefsStore = createPreferencesStore(path.join(DATA_DIR, "desktop-preferences.json"));
+const prefsKeys = prefsStore.PREFS_KEYS;
 
-function readInitialGamingMode() {
-  try {
-    const saved = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
-    return saved?.["opera-gaming-mode"] === "1";
-  } catch {
-    return false;
-  }
-}
-
-let gamingMode = readInitialGamingMode();
+let gamingMode = prefsStore.readInitialGamingMode();
 const startedInGamingMode = gamingMode;
 if (gamingMode) {
   // Eliminate the ~100–160 MB Chromium GPU process + VRAM allocation completely.
@@ -169,10 +163,12 @@ function trimWindowMemory() {
   }
   if (appOrigin) {
     try {
-      const req = require("node:http").request(`${appOrigin}/api/settings/trim`, {
-        method: "POST",
-        timeout: 2000,
-      });
+      const req = http.request(
+        `${appOrigin}/api/settings/trim`,
+        { method: "POST", timeout: 2000 },
+        (res) => res.resume(),
+      );
+      req.on("timeout", () => req.destroy());
       req.on("error", () => undefined);
       req.end();
     } catch {
@@ -350,54 +346,23 @@ function dialogError(title, message) {
 // in userData; validated against the current displays so a monitor change
 // never reopens the window off-screen).
 // ---------------------------------------------------------------------------
-function windowStateFile() {
-  return path.join(app.getPath("userData"), "window-state.json");
+let windowStateStore = null;
+function getWindowStateStore() {
+  if (!windowStateStore) {
+    windowStateStore = createWindowStateStore({
+      stateFile: path.join(app.getPath("userData"), "window-state.json"),
+      screen,
+    });
+  }
+  return windowStateStore;
 }
 
 function loadWindowState() {
-  try {
-    const s = JSON.parse(fs.readFileSync(windowStateFile(), "utf8"));
-    if (
-      s &&
-      [s.x, s.y, s.width, s.height].every(Number.isFinite) &&
-      s.width >= 940 &&
-      s.height >= 600
-    ) {
-      // At least ~80px of the title strip must land on some display.
-      const visible = screen.getAllDisplays().some((d) => {
-        const wa = d.workArea;
-        return (
-          s.x < wa.x + wa.width - 80 &&
-          s.x + s.width > wa.x + 80 &&
-          s.y < wa.y + wa.height - 40 &&
-          s.y + s.height > wa.y + 40
-        );
-      });
-      if (visible) return s;
-    }
-  } catch {
-    /* no/corrupt state file — use defaults */
-  }
-  return null;
+  return getWindowStateStore().load();
 }
 
-let stateSaveTimer = null;
 function saveWindowState(immediate = false) {
-  if (!mainWindow || mainWindow.isMinimized() || mainWindow.isDestroyed()) return;
-  const write = () => {
-    stateSaveTimer = null;
-    try {
-      const b = mainWindow.getNormalBounds();
-      const st = { ...b, maximized: mainWindow.isMaximized() };
-      fs.mkdirSync(path.dirname(windowStateFile()), { recursive: true });
-      fs.writeFileSync(windowStateFile(), JSON.stringify(st));
-    } catch (err) {
-      console.warn("[desktop] could not save window state:", err.message);
-    }
-  };
-  if (stateSaveTimer) clearTimeout(stateSaveTimer);
-  if (immediate) write();
-  else stateSaveTimer = setTimeout(write, 400);
+  getWindowStateStore().save(mainWindow, immediate);
 }
 
 // ---------------------------------------------------------------------------
@@ -617,54 +582,24 @@ function isAppFrame(event, allowPrevOrigin = false) {
 
 // The server gets a new HTTP origin at each start, so renderer localStorage
 // cannot retain the playback session or theme across desktop launches.
-let prefs;
-function loadPrefsMap() {
-  if (!prefs) {
-    try {
-      const saved = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
-      prefs = Object.fromEntries([...prefsKeys]
-        .filter((key) => typeof saved?.[key] === "string")
-        .map((key) => [key, saved[key]]));
-    } catch {
-      prefs = {};
-    }
-  }
-  return prefs;
-}
-
-function savePrefsMap(next) {
-  const tmp = prefsFile + ".tmp";
-  try {
-    fs.mkdirSync(path.dirname(prefsFile), { recursive: true });
-    fs.writeFileSync(tmp, JSON.stringify(next));
-    fs.renameSync(tmp, prefsFile);
-  } catch (err) {
-    console.warn("[desktop] could not save preferences:", err.message);
-  }
-}
-
 ipcMain.on("app:read-preferences", (event) => {
   if (!isAppFrame(event)) {
     event.returnValue = null;
     return;
   }
-  event.returnValue = loadPrefsMap();
+  event.returnValue = prefsStore.getAll();
 });
 
 ipcMain.on("app:write-preference", (event, key, value) => {
-  if (!isAppFrame(event, true) || !prefsKeys.has(key) || !prefs ||
+  if (!isAppFrame(event, true) || !prefsKeys.has(key) ||
       (value !== null && (typeof value !== "string" || value.length > 524288))) return;
-  if (value === null) delete prefs[key];
-  else prefs[key] = value;
-  savePrefsMap(prefs);
+  prefsStore.setKey(key, value);
 });
 
 ipcMain.on("app:set-gaming-mode", (event, enabled) => {
   if (!isAppFrame(event)) return;
   gamingMode = !!enabled;
-  const map = loadPrefsMap();
-  map["opera-gaming-mode"] = gamingMode ? "1" : "0";
-  savePrefsMap(map);
+  prefsStore.setKey("opera-gaming-mode", gamingMode ? "1" : "0");
   tray?.setContextMenu(buildMenu());
   applyDesktopPerformanceProfile(gamingMode);
 });

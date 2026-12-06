@@ -15,7 +15,10 @@ export function useVideoActivity(
 
   useEffect(() => {
     const el = videoRef.current;
-    if (!el || typeof IntersectionObserver !== "function") return;
+    if (!el || typeof IntersectionObserver !== "function") {
+      setInView(true);
+      return;
+    }
     const io = new IntersectionObserver(
       (entries) => {
         const entry = entries[0];
@@ -25,7 +28,7 @@ export function useVideoActivity(
     );
     io.observe(el);
     return () => io.disconnect();
-  }, [videoRef]);
+  }, [videoRef, shouldAllowPlay, pageVisible]);
 
   const active = shouldAllowPlay && pageVisible && inView;
 
