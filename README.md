@@ -8,8 +8,8 @@
 
 [![CI](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml)
 [![Release](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-1.8.9-blue.svg)](#4--run--build-commands)
-[![Platform](https://img.shields.io/badge/Platforms-Windows%20%7C%20Web-orange.svg)](#desktop-app)
+[![Version](https://img.shields.io/badge/Version-1.9.0-blue.svg)](#4--run--build-commands)
+[![Platform](https://img.shields.io/badge/Platforms-Windows%2010%2F11%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
 [![Python](https://img.shields.io/badge/Python%20Engine-%E2%89%A5%203.12-3776AB.svg)](#the-engine)
 [![Author](https://img.shields.io/badge/Author-%E3%83%A8%E3%83%AB%E3%83%8C%E3%82%A4%7CYorunuito-blueviolet.svg)](#license)
@@ -17,7 +17,7 @@
 [![Font License](https://img.shields.io/badge/Font%20License-OFL%201.1-lightgrey.svg)](web/public/fonts/LICENSE-FONTS.txt)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-purple.svg)](#12--security--privacy-notes)
 
-[Download v1.8.9](#pre-built-binaries-windows) · [Quick Start](#development) · [Architecture](#1--architecture) · [CI & Releases](#ci--automated-releases) · [REST API](#rest-api-reference) · [Troubleshooting](#troubleshooting)
+[Download v1.9.0](#pre-built-binaries-windows) · [Quick Start](#development) · [Architecture](#1--architecture) · [CI & Releases](#ci--automated-releases) · [REST API](#rest-api-reference) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -59,20 +59,25 @@ no telemetry of any kind. It runs two ways:
 > **Node.js ≥ 22.13.0** (or ≥ 23.4.0). Run `node --version` first. The rest of the stack
 > needs no native modules — everything is pure JavaScript/TypeScript.
 
-### What's New in v1.8.9
+### What's New in v1.9.0
+
+- **Windows 10 & 11 installer & desktop reliability:**
+  - Fixed `nsDialogs::Create 1018` in [`build/installer.nsh`](build/installer.nsh) and converted the custom data-folder page to consistent dialog units (`u`) so high-DPI displays render cleanly without clipped controls; normalized trailing slashes in custom data paths.
+  - Added a clean OS guard (`WinVer.nsh` / `${AtLeastWin10}`) so Windows 7 / 8 / 8.1 users receive a clear explanation instead of a broken install (LAN browser access from another machine remains supported).
+  - Set `app.setAppUserModelId("com.local.opera-music")` for proper Windows 10/11 taskbar grouping & SMTC attribution, shipped native multi-DPI `icon.ico` for crisp tray/window icons, eliminated console-flash on shutdown (`windowsHide: true` for `taskkill`), added `ready-to-show` window reveal (with 3s fallback) and `render-process-gone` crash recovery + `OPERA_DISABLE_GPU=1` support.
+  - Added portable data-dir discovery (`PORTABLE_EXECUTABLE_DIR\opera-music.conf` or `Opera Music Data`) for zero-config portable setups.
+
+<details>
+<summary>Previous release highlights (v1.8.9) & verified test coverage</summary>
 
 - **39-bug stability & hardening sweep** across `server/`, `engine/`, `web/`, `desktop/`, and the NSIS installer.
 - **Automated GitHub Actions CI & Windows Releases** ([`ci.yml`](.github/workflows/ci.yml), [`release.yml`](.github/workflows/release.yml)) — every commit and `v*` tag is verified across all test suites and packaged on `windows-latest` with `SHA256SUMS.txt`.
 - **Stronger security & validation:** strict LAN Host/Origin gate with safe mDNS (`<host>.local`) & bracketed IPv6 support, MIME + magic-byte cover verification (`415` on invalid uploads), and `sources` URL allowlist validation on `/api/download/start`.
 - **Library & UI reliability:** cycle-safe `app_folders` tree traversal, blank `artist`/`album` overrides preserved across rescans, deduplicated `reorderSongs`, and hardened download engine error/cancellation handling.
-
-<details>
-<summary>Verified test coverage in v1.8.9</summary>
-
 - **Python engine (`pytest`):** 201 tests passing (`engine/tests/`, including `test_v189.py`)
 - **End-to-end self-check (`npm test`):** `scripts/selfcheck.cjs`
 - **Bug-hunt suite (`npm run test:hunt`):** 93 checks (`scripts/test_bug_hunt.cjs`)
-- **Regression sweep (`npm run test:sweep`):** 66 + 1.8.9 checks (`scripts/test_fixes_sweep.cjs`)
+- **Regression sweep (`npm run test:sweep`):** 66 + 1.8.9 + 1.9.0 checks (`scripts/test_fixes_sweep.cjs`)
 - **v1.8.9 behavioral tests (`node scripts/test_v189.cjs`):** Host gate, query validation, cover MIME/magic bytes, overrides, cycles, and reorder dedup
 
 </details>
@@ -292,15 +297,17 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run Windows x64 packages for **v1.8.9** are built automatically on GitHub Actions (`windows-latest`) and published to the
+Ready-to-run **Windows 10 (64-bit) & Windows 11** packages for **v1.9.0** are built automatically on GitHub Actions (`windows-latest`) and published to the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
 (building locally writes the same installers to `release/`):
 
+> **Windows 7 / 8 / 8.1 note:** Electron (Chromium), Node.js 22+, and Python 3.12+ require Windows 10 or Windows 11. The installer checks the OS version cleanly on launch; on older Windows machines you can still access Opera Music over your LAN from a modern browser.
+
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.8.9.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/Opera-Music-Setup-1.8.9.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
-| [`Opera-Music-Portable-1.8.9.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/Opera-Music-Portable-1.8.9.exe) | **Portable Executable:** Standalone single-file, zero installation required |
-| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.8.9/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
+| [`Opera-Music-Setup-1.9.0.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/Opera-Music-Setup-1.9.0.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
+| [`Opera-Music-Portable-1.9.0.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/Opera-Music-Portable-1.9.0.exe) | **Portable Executable:** Standalone single-file, zero installation required |
+| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
 
 When upgrading, keep the same data directory to open your existing library,
 favorites, folders, play history, and covers. The installer remembers the
@@ -768,7 +775,7 @@ indexes are created, and — because installing a new version must never cost th
 a **rolling `library.db.bak` snapshot is taken before the first schema upgrade** of a
 session (fresh databases and no-op boots skip it).
 
-**Updating is in-place.** 1.8.4–1.8.9 add no breaking table or column changes, so an
+**Updating is in-place.** 1.8.4–1.9.0 add no breaking table or column changes, so an
 existing 1.8.x `library.db` opens unchanged; the installer keeps the data folder
 chosen previously, and the pre-update snapshot still runs before any future
 column migration.

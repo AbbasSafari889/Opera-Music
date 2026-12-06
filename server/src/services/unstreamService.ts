@@ -416,7 +416,10 @@ export function stopEngine(): void {
   if (child && child.exitCode === null && child.pid !== undefined) {
     if (process.platform === "win32") {
       // spawnSync: this also runs from the synchronous 'exit' handler.
-      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], { stdio: "ignore" });
+      spawnSync("taskkill", ["/PID", String(child.pid), "/T", "/F"], {
+        stdio: "ignore",
+        windowsHide: true,
+      });
     } else {
       child.kill();
     }

@@ -12,6 +12,7 @@
 !include "LogicLib.nsh"
 !include "nsDialogs.nsh"
 !include "FileFunc.nsh"
+!include "WinVer.nsh"
 
 Var DataDir
 Var DataDirBox
@@ -93,32 +94,35 @@ FunctionEnd
 Function DataDirPageCreate
   Call DataDirPrefill
 
-  nsDialogs::Create 101 30 180 100
+  nsDialogs::Create 1018
   Pop $0
+  ${If} $0 == error
+    Abort
+  ${EndIf}
 
   ${NSD_CreateGroupBox} 0 0 100% 100% "Application data"
   Pop $0
 
-  ${NSD_CreateLabel} 10 14u 100% 26u \
+  ${NSD_CreateLabel} 8u 14u 284u 28u \
     "Opera Music keeps its library database (library.db) and cover art in this folder. \
     $\r$\nYour original music files are never copied, moved or modified — they stay wherever they are."
   Pop $0
 
-  ${NSD_CreateLabel} 10 44u 100% 12u "Data folder:"
+  ${NSD_CreateLabel} 8u 46u 284u 12u "Data folder:"
   Pop $0
 
-  ${NSD_CreateText} 10 58u 190u 13u $DataDir
+  ${NSD_CreateText} 8u 60u 186u 13u $DataDir
   Pop $DataDirBox
 
-  ${NSD_CreateButton} 205u 57u 60u 15u "Browse..."
+  ${NSD_CreateButton} 198u 59u 46u 15u "Browse..."
   Pop $0
   ${NSD_OnClick} $0 DataDirBrowse
 
-  ${NSD_CreateButton} 270u 57u 60u 15u "Default"
+  ${NSD_CreateButton} 248u 59u 44u 15u "Default"
   Pop $0
   ${NSD_OnClick} $0 DataDirDefault
 
-  ${NSD_CreateLabel} 10 78u 100% 24u \
+  ${NSD_CreateLabel} 8u 82u 284u 28u \
     "Tip: you can keep this default and just press Next. After installation you will \
     choose your music folders inside the app (Settings -> Music folders)."
   Pop $0
@@ -157,6 +161,22 @@ Function DataDirPageLeave
       "Please enter a data folder path, or press Default to use:$\r$\n$\r$\n$DOCUMENTS\Opera Music"
     Abort
   ${EndIf}
+  ; Strip trailing slashes (except drive root like C:\) so paths normalize cleanly.
+  StrLen $R0 "$DataDir"
+  ${Do}
+    ${If} $R0 <= 3
+      ${Break}
+    ${EndIf}
+    IntOp $R1 $R0 - 1
+    StrCpy $R2 "$DataDir" 1 $R1
+    ${If} $R2 == "\"
+    ${OrIf} $R2 == "/"
+      StrCpy $DataDir "$DataDir" $R1
+      StrLen $R0 "$DataDir"
+    ${Else}
+      ${Break}
+    ${EndIf}
+  ${Loop}
   ; Never let a drive root (or anything shorter than a real subdirectory) be the
   ; data folder — the app writes library.db/covers there and the uninstaller
   ; cleans them up, and "$\r" style roots are far too broad for either.
@@ -187,10 +207,19 @@ Function DataDirPageLeave
   data_dir_ok:
 FunctionEnd
 
-; A silent update must read the old config before uninstalling that version.
+; Guard Windows 10/11 and recover previous data-dir config on silent updates.
 !macro customInit
-  IfSilent 0 +2
+  ${IfNot} ${AtLeastWin10}
+    MessageBox MB_OK|MB_ICONSTOP \
+      "Opera Music requires Windows 10 (64-bit) or Windows 11.$\r$\n$\r$\n\
+      Windows 7 / 8 / 8.1 are no longer supported by Electron (Chromium), Node.js, or Python 3.12.$\r$\n\
+      Please install on Windows 10 or Windows 11, or access Opera Music over your LAN from a modern browser." \
+      /SD IDOK
+    Quit
+  ${EndIf}
+  ${If} ${Silent}
     Call DataDirPrefill
+  ${EndIf}
 !macroend
 
 ; After the files are extracted: persist the choice for desktop/main.cjs.

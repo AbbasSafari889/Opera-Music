@@ -23,12 +23,32 @@ const path = require("node:path");
 
 const APP_NAME = "Opera Music";
 
+if (process.platform === "win32") {
+  app.setAppUserModelId("com.local.opera-music");
+}
+if (process.env.OPERA_DISABLE_GPU === "1") {
+  app.disableHardwareAcceleration();
+}
+
 // ---------------------------------------------------------------------------
 // Data directory — the user's library lives in Documents by default so backups
 // and reinstallations keep the music collection.  When the NSIS installer
 // writes a config file next to the app, we read the chosen path from there
 // (lesson: data dir config).
 // ---------------------------------------------------------------------------
+function readConfFile(cfgPath) {
+  try {
+    const bytes = fs.readFileSync(cfgPath);
+    const text = bytes[0] === 0xff && bytes[1] === 0xfe
+      ? bytes.subarray(2).toString("utf16le")
+      : bytes.toString("utf8");
+    const raw = text.trim();
+    return raw || null;
+  } catch {
+    return null;
+  }
+}
+
 function defaultDataDir() {
   const legacy = path.join(os.homedir(), "Documents", APP_NAME);
   const native = path.join(app.getPath("documents"), APP_NAME);
@@ -39,23 +59,32 @@ function defaultDataDir() {
 
 function resolveDataDir() {
   if (process.env.OPERA_DATA_DIR) return process.env.OPERA_DATA_DIR;
+  // Portable exe: allow a sibling opera-music.conf or an existing
+  // "Opera Music Data" folder next to the portable executable.
+  if (process.env.PORTABLE_EXECUTABLE_DIR) {
+    const portableDir = process.env.PORTABLE_EXECUTABLE_DIR;
+    const portableConf = readConfFile(path.join(portableDir, "opera-music.conf"));
+    if (portableConf) {
+      console.log("[desktop] DATA DIR (from portable conf):", portableConf);
+      return portableConf;
+    }
+    const portableData = path.join(portableDir, "Opera Music Data");
+    if (fs.existsSync(portableData)) {
+      console.log("[desktop] DATA DIR (portable folder):", portableData);
+      return portableData;
+    }
+  }
   // Packaged: NSIS writes the chosen data path to opera-music.conf inside
   // resources/ (matching process.resourcesPath).  The file contains just the
   // raw directory path, one line, no key=value.
   if (app.isPackaged) {
     const cfg = path.join(process.resourcesPath, "opera-music.conf");
     console.log("[desktop] CONFIG PATH:", cfg);
-    try {
-      const bytes = fs.readFileSync(cfg);
-      const text = bytes[0] === 0xff && bytes[1] === 0xfe
-        ? bytes.subarray(2).toString("utf16le")
-        : bytes.toString("utf8");
-      const raw = text.trim();
-      if (raw) {
-        console.log("[desktop] DATA DIR (from config):", raw);
-        return raw;
-      }
-    } catch { /* no config — use default */ }
+    const fromConf = readConfFile(cfg);
+    if (fromConf) {
+      console.log("[desktop] DATA DIR (from config):", fromConf);
+      return fromConf;
+    }
   }
   const fallback = defaultDataDir();
   console.log("[desktop] DATA DIR (fallback):", fallback);
@@ -295,6 +324,7 @@ function openWindow(port) {
     y: st ? st.y : undefined,
     minWidth: 940,
     minHeight: 600,
+    show: false,
     title: APP_NAME,
     icon: brandIconPath(),
     backgroundColor: "#121212",
@@ -306,7 +336,46 @@ function openWindow(port) {
       spellcheck: false,
     },
   });
-  if (st && st.maximized) mainWindow.maximize();
+
+  let revealed = false;
+  let revealTimer = null;
+  const revealWindow = () => {
+    if (revealed) return;
+    revealed = true;
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+    if (!mainWindow || mainWindow.isDestroyed()) return;
+    if (st && st.maximized) mainWindow.maximize();
+    mainWindow.show();
+  };
+  mainWindow.once("ready-to-show", revealWindow);
+  revealTimer = setTimeout(revealWindow, 3000);
+
+  let rendererReloads = 0;
+  mainWindow.webContents.on("did-finish-load", () => {
+    rendererReloads = 0;
+  });
+  mainWindow.webContents.on("render-process-gone", (_ev, details) => {
+    if (quitting || details?.reason === "clean-exit") return;
+    rendererReloads += 1;
+    console.warn(`[desktop] renderer process gone (${details?.reason}); reload ${rendererReloads}/2`);
+    if (rendererReloads <= 2 && mainWindow && !mainWindow.isDestroyed() && appOrigin) {
+      mainWindow.loadURL(appOrigin);
+    } else {
+      dialogError(
+        "Display process stopped",
+        `Opera Music's display process stopped (${details?.reason || "unknown"}).\n\nYou can restart Opera Music, or launch with OPERA_DISABLE_GPU=1 if this is a graphics driver issue.`,
+      );
+    }
+  });
+  mainWindow.on("closed", () => {
+    if (revealTimer) {
+      clearTimeout(revealTimer);
+      revealTimer = null;
+    }
+  });
 
   mainWindow.webContents.on("will-frame-navigate", (event) => {
     if (!isAppUrl(event.url)) event.preventDefault();
@@ -343,8 +412,14 @@ function openWindow(port) {
 
 function createTray() {
   if (tray) return; // idempotent: created early at whenReady, before the server
-  const image = nativeImage.createFromPath(brandIconPath());
-  tray = new Tray(image.isEmpty() ? nativeImage.createEmpty() : image.resize({ width: 16, height: 16 }));
+  const iconPath = brandIconPath();
+  const image = nativeImage.createFromPath(iconPath);
+  const trayIcon = image.isEmpty()
+    ? nativeImage.createEmpty()
+    : process.platform === "win32" && iconPath.toLowerCase().endsWith(".ico")
+      ? image
+      : image.resize({ width: 16, height: 16 });
+  tray = new Tray(trayIcon);
   tray.setToolTip(`${APP_NAME}${nowPlayingTitle !== APP_NAME ? ` — ${nowPlayingTitle}` : ""}`);
   tray.on("click", toggleMainWindow);
   tray.on("double-click", showMainWindow);
@@ -396,12 +471,20 @@ function quitApp() {
 // ---------------------------------------------------------------------------
 function brandIconPath() {
   if (app.isPackaged) {
-    // extraResources copies build/icon.png → resources/brand/icon.png;
+    // extraResources copies build/icon.ico and build/icon.png → resources/brand/;
     // "build/" is not in the files array, so resources/app/build/ does not exist.
+    if (process.platform === "win32") {
+      const ico = path.join(process.resourcesPath, "brand", "icon.ico");
+      if (fs.existsSync(ico)) return ico;
+    }
     return path.join(process.resourcesPath, "brand", "icon.png");
   }
   // Dev: the desktop workspace is nested inside the repo; build/ and Icon/ are
   // siblings of it. app.getAppPath() points at the desktop workspace itself.
+  if (process.platform === "win32") {
+    const ico = path.join(app.getAppPath(), "..", "build", "icon.ico");
+    if (fs.existsSync(ico)) return ico;
+  }
   return path.join(app.getAppPath(), "..", "build", "icon.png");
 }
 
@@ -572,7 +655,7 @@ app.on("before-quit", () => {
         require("node:child_process").execFileSync(
           "taskkill",
           ["/PID", String(serverProc.pid), "/T", "/F"],
-          { stdio: "ignore" },
+          { stdio: "ignore", windowsHide: true },
         );
       } catch {
         serverProc.kill();
@@ -581,6 +664,10 @@ app.on("before-quit", () => {
       serverProc.kill();
     }
   }
+});
+
+app.on("child-process-gone", (_ev, details) => {
+  console.warn("[desktop] child process gone:", details?.type, details?.reason);
 });
 
 // Never quit when the window closes — the app lives in the tray (lesson 7).

@@ -1,6 +1,6 @@
 {
   "name": "@opera-music/desktop",
-  "version": "1.8.9",
+  "version": "1.9.0",
   "private": true,
   "description": "Opera Music desktop shell (Electron + tray).",
   "license": "GPL-3.0-only",
@@ -70,6 +70,10 @@
       {
         "from": "../build/icon.png",
         "to": "brand/icon.png"
+      },
+      {
+        "from": "../build/icon.ico",
+        "to": "brand/icon.ico"
       }
     ],
     "win": {
@@ -90,6 +94,11 @@
       "include": "../build/installer.nsh",
       "installerIcon": "../build/icon.ico",
       "uninstallerIcon": "../build/icon.ico",
+      "perMachine": false,
+      "allowElevation": true,
+      "runAfterFinish": true,
+      "deleteAppDataOnUninstall": false,
+      "uninstallDisplayName": "Opera Music",
       "warningsAsErrors": false
     },
     "portable": {

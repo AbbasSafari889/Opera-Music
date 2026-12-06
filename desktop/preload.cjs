@@ -42,7 +42,10 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   // Absolute path of an HTML5-dropped File (drag & drop import).
   getPathForFile: (file) => {
     try {
-      return webUtils.getPathForFile(file);
+      if (webUtils && typeof webUtils.getPathForFile === "function") {
+        return webUtils.getPathForFile(file);
+      }
+      return file && typeof file.path === "string" ? file.path : null;
     } catch {
       return null;
     }

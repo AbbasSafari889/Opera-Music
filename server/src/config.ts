@@ -94,6 +94,7 @@ function defaultEngineDir(): string {
   const candidates = [
     path.join(REPO_ROOT, "engine"),
     path.join(REPO_ROOT, "resources", "engine"),
+    path.resolve(__dirname, "..", "engine"),
   ];
   return candidates.find((dir) => fs.existsSync(path.join(dir, "app", "main.py"))) ?? candidates[0];
 }
@@ -111,6 +112,7 @@ export const UNSTREAM_DIR = path.resolve(process.env.OPERA_UNSTREAM_DIR ?? defau
 export const ENGINE_RUNTIME_DIR = [
   path.join(REPO_ROOT, "build", "engine-runtime"),
   path.join(REPO_ROOT, "resources", "engine-runtime"),
+  path.resolve(__dirname, "..", "engine-runtime"),
 ].find((dir) => fs.existsSync(path.join(dir, "venv", "pyvenv.cfg"))) ?? "";
 
 /**
@@ -120,6 +122,7 @@ export const ENGINE_RUNTIME_DIR = [
 export const ENGINE_BIN_DIR = [
   path.join(REPO_ROOT, "build", "engine-bin"),
   path.join(REPO_ROOT, "resources", "bin"),
+  path.resolve(__dirname, "..", "bin"),
 ].find((dir) => fs.existsSync(path.join(dir, "ffmpeg.exe"))) ?? "";
 
 /**

@@ -231,4 +231,22 @@ checkPattern("web/src/shortcuts.ts", [/else if \(e\.code && e\.code\.startsWith\
 checkPattern("desktop/main.cjs", [/getNormalBounds\(\)/, /prevAppOrigin/]);
 checkPattern("build/installer.nsh", [/desktop-preferences\.json/]);
 
-console.log("All 66 + 1.8.9 sweep checks verified successfully!");
+// ===========================================================================
+// 1.9.0 — Windows 10/11 installation & desktop polish
+// ===========================================================================
+checkPattern(
+  "build/installer.nsh",
+  [/WinVer\.nsh/, /AtLeastWin10/, /nsDialogs::Create 1018/],
+  [/nsDialogs::Create 101 30 180 100/],
+);
+checkPattern("desktop/main.cjs", [
+  /setAppUserModelId/,
+  /PORTABLE_EXECUTABLE_DIR/,
+  /OPERA_DISABLE_GPU/,
+  /render-process-gone/,
+  /windowsHide:\s*true/,
+]);
+checkPattern("server/src/services/unstreamService.ts", [/taskkill[\s\S]{0,120}windowsHide:\s*true/]);
+checkPattern("desktop/package.json", [/brand\/icon\.ico/, /uninstallDisplayName/]);
+
+console.log("All 66 + 1.8.9 + 1.9.0 sweep checks verified successfully!");
