@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { api } from "../api";
 import { coverVersion, onCovers, onFolders, onSongs } from "../live";
 import { folderCoverUrl, coverUrl } from "../types";
@@ -20,6 +20,8 @@ import {
 import { useApp } from "../state/AppContext";
 import { usePaginatedSongs } from "../hooks/usePaginatedSongs";
 import { useReducedMotion } from "../hooks/useReducedMotion";
+import { usePageVisible } from "../hooks/usePageVisible";
+import { useVideoActivity } from "../hooks/useVideoActivity";
 import { toast } from "../toast";
 import { EmptyState, ErrorState, SkeletonRows } from "../components/States";
 
@@ -29,12 +31,43 @@ type View =
   | { kind: "none" }
   | { kind: "folder"; id: number };
 
+function CollageVideo({
+  src,
+  reduced,
+  pageVisible,
+  gamingMode,
+}: {
+  src: string;
+  reduced: boolean;
+  pageVisible: boolean;
+  gamingMode: boolean;
+}) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useVideoActivity(videoRef, !reduced, pageVisible);
+  if (gamingMode && !pageVisible) return null;
+  return (
+    <video
+      ref={videoRef}
+      className="collage-img"
+      src={src}
+      autoPlay={!reduced}
+      muted
+      loop={!reduced}
+      playsInline
+      preload={reduced ? "metadata" : "auto"}
+      onError={(e) => ((e.target as HTMLVideoElement).style.opacity = "0")}
+    />
+  );
+}
+
 function CollageCover({ songs, size = 160 }: { songs: Song[]; size?: number }) {
   const picks = songs.slice(0, 4);
   const cell = size / 2;
+  const { gamingMode } = useApp();
+  const pageVisible = usePageVisible();
   // Up to four looping MP4s per card is a lot of motion and decoding; honour
   // the same preference CoverArt does and sit on the first frame.
-  const reduced = useReducedMotion();
+  const reduced = useReducedMotion() || gamingMode;
   // Re-render trigger only: the actual key comes from coverVersion(url), so a
   // cover replaced elsewhere doesn't invalidate this cell's URL.
   const [, setTick] = useState(0);
@@ -61,15 +94,11 @@ function CollageCover({ songs, size = 160 }: { songs: Song[]; size?: number }) {
           <span key={`${s.id}-${rev}`} className="collage-cell">
             <DefaultCover size={cell} />
             {s.coverVideo ? (
-              <video
-                className="collage-img"
+              <CollageVideo
                 src={`${coverUrl(s.id)}?v=${rev}`}
-                autoPlay={!reduced}
-                muted
-                loop={!reduced}
-                playsInline
-                preload={reduced ? "metadata" : "auto"}
-                onError={(e) => ((e.target as HTMLVideoElement).style.opacity = "0")}
+                reduced={reduced}
+                pageVisible={pageVisible}
+                gamingMode={gamingMode}
               />
             ) : (
               <img

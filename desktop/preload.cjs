@@ -16,6 +16,10 @@ ipcRenderer.on("tray:command", (_event, command) => {
   window.postMessage({ type: "opera-tray-command", command }, "*");
 });
 
+ipcRenderer.on("window:visibility", (_event, visible) => {
+  window.postMessage({ type: "opera-window-visibility", visible: !!visible }, "*");
+});
+
 contextBridge.exposeInMainWorld("desktopBridge", {
   getPreference: (key) => {
     const saved = readPreferences();
@@ -31,6 +35,9 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   },
   setNowPlaying: (title, playing) => {
     ipcRenderer.send("tray:now-playing", { title, playing });
+  },
+  setGamingMode: (enabled) => {
+    ipcRenderer.send("app:set-gaming-mode", !!enabled);
   },
   getDataDir: () => ipcRenderer.invoke("app:get-data-dir"),
   getStartup: () => ipcRenderer.invoke("app:get-startup"),

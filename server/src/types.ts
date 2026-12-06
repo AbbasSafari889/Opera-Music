@@ -90,6 +90,7 @@ export interface Settings {
   volume: number;
   repeatMode: "off" | "all" | "one";
   shuffle: number;
+  gamingMode: number;
   scanDir: string;
   /** Keyboard shortcut overrides (action -> combo like "Ctrl+ArrowRight"). */
   shortcuts: Partial<Record<ShortcutAction, string>>;

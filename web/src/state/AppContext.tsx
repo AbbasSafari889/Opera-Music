@@ -38,6 +38,8 @@ interface AppContextValue extends PlaybackState {
   cycleRepeat: () => void;
   shuffle: boolean;
   toggleShuffle: () => void;
+  gamingMode: boolean;
+  toggleGamingMode: () => void;
   playSong: (song: Song, queue?: Song[]) => void;
   playQueue: (queue: Song[], index: number) => void;
   /** Insert a song right after the current track (context menu "Play next"). */
@@ -67,6 +69,7 @@ const initialSettings: Settings = {
   volume: 0.8,
   repeatMode: "off",
   shuffle: 0,
+  gamingMode: 0,
   scanDir: "",
   shortcuts: {},
 };
@@ -98,6 +101,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [duration, setDuration] = useState(0);
   const [repeat, setRepeat] = useState<RepeatMode>("off");
   const [shuffle, setShuffle] = useState(false);
+  const [gamingMode, setGamingMode] = useState(false);
 
   // Folder navigation focus (lets the sidebar open a specific folder on Folders page).
   const [folderFocus, setFolderFocus] = useState<number | null>(null);
@@ -113,6 +117,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const currentIdRef = useRef<number | null>(null);
   const repeatRef = useRef<RepeatMode>("off");
   const shuffleRef = useRef(false);
+  const gamingModeRef = useRef(false);
+  const lastTimeUiUpdate = useRef(0);
   const shuffleHistory = useRef<number[]>([]);
   const skipNextVolumePersist = useRef(true);
 
@@ -143,8 +149,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
     player.setVolume(s.volume);
     repeatRef.current = s.repeatMode;
     shuffleRef.current = s.shuffle === 1;
+    gamingModeRef.current = s.gamingMode === 1;
     setRepeat(s.repeatMode);
     setShuffle(s.shuffle === 1);
+    setGamingMode(s.gamingMode === 1);
   }, []);
 
   // Load settings on mount.
@@ -192,6 +200,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
     setSettingsState((s) => ({ ...s, repeatMode: mode }));
     api.updateSettings({ repeatMode: mode }).catch(() => undefined);
   }, []);
+  const persistGamingMode = useCallback((on: boolean) => {
+    setSettingsState((s) => ({ ...s, gamingMode: on ? 1 : 0 }));
+    api.updateSettings({ gamingMode: on ? 1 : 0 }).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    if (gamingMode) {
+      document.documentElement.dataset.gaming = "1";
+    } else {
+      delete document.documentElement.dataset.gaming;
+    }
+    window.desktopBridge?.setGamingMode?.(gamingMode);
+  }, [gamingMode]);
 
   // Session persistence (queue + track + position across restarts) ----
   const sessionSaveTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -333,15 +354,23 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     const unsub = player.subscribe((e) => {
       switch (e.type) {
-        case "timeupdate":
-          setCurrentTime(e.currentTime);
-          if (Number.isFinite(e.duration)) setDuration(e.duration);
-          // Throttled position checkpoint so a crash/close loses ≤5s of progress.
-          if (Date.now() - lastPosSave.current > 5000) {
-            lastPosSave.current = Date.now();
+        case "timeupdate": {
+          // While hidden (in-game / minimized / tray), skip React UI state updates
+          // so the renderer uses near-zero CPU; sync exact time on visibilitychange.
+          const now = Date.now();
+          if (!document.hidden && (!gamingModeRef.current || now - lastTimeUiUpdate.current >= 1000)) {
+            lastTimeUiUpdate.current = now;
+            setCurrentTime(e.currentTime);
+            if (Number.isFinite(e.duration)) setDuration(e.duration);
+          }
+          // Throttled position checkpoint (15s in Gaming Mode, 5s normally).
+          const posInterval = gamingModeRef.current ? 15000 : 5000;
+          if (now - lastPosSave.current > posInterval) {
+            lastPosSave.current = now;
             persistSession(true);
           }
           break;
+        }
         case "durationchange":
           // el.duration is NaN before metadata and Infinity for live streams.
           // timeupdate already guards this; this branch did not, and a NaN here
@@ -378,6 +407,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     return unsub;
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    const onVis = () => {
+      if (!document.hidden) setCurrentTime(player.currentTime);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
   }, []);
 
   /** Play a specific song in the queue (by id) and update the index ref. */
@@ -655,6 +692,13 @@ export function AppProvider({ children }: { children: ReactNode }) {
     persistRepeat(next);
   }, [persistRepeat]);
 
+  const toggleGamingMode = useCallback(() => {
+    const next = !gamingModeRef.current;
+    gamingModeRef.current = next;
+    setGamingMode(next);
+    persistGamingMode(next);
+  }, [persistGamingMode]);
+
   const setSettings = useCallback(async (patch: Partial<Settings>) => {
     const next = { ...(await api.updateSettings(patch)).settings };
     // The PATCH response is the server's FULL settings blob. A volume still
@@ -667,6 +711,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (patch.shuffle === undefined) next.shuffle = shuffleRef.current ? 1 : 0;
     else if ((next.shuffle === 1) !== shuffleRef.current) shuffleHistory.current = [];
     if (patch.repeatMode === undefined) next.repeatMode = repeatRef.current;
+    if (patch.gamingMode === undefined) next.gamingMode = gamingModeRef.current ? 1 : 0;
     setSettingsState(next);
     applySettings(next);
   }, [applySettings]);
@@ -768,11 +813,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
         case "prev":
           if (guardTransport("prev", "tray")) prev();
           break;
+        case "toggle-gaming-mode":
+          toggleGamingMode();
+          break;
       }
     };
     window.addEventListener("message", onMessage);
     return () => window.removeEventListener("message", onMessage);
-  }, [togglePlay, next, prev, guardTransport]);
+  }, [togglePlay, next, prev, toggleGamingMode, guardTransport]);
 
   useEffect(() => {
     if (!window.desktopBridge) return;
@@ -881,6 +929,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       shuffle,
       toggleShuffle,
+      gamingMode,
+      toggleGamingMode,
       playSong,
       playQueue,
       playNext,
@@ -916,6 +966,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       shuffle,
       toggleShuffle,
+      gamingMode,
+      toggleGamingMode,
       playSong,
       playQueue,
       playNext,

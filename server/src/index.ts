@@ -1,10 +1,12 @@
 import { createApp } from "./app.js";
 import { openDatabase, closeDatabase } from "./db.js";
 import { DATA, HOST, PORT } from "./config.js";
+import { applyServerPerformanceProfile, getSettings } from "./services/settingsService.js";
 import { stopEngine } from "./services/unstreamService.js";
 
 // Open the local-first SQLite store before accepting requests.
 await openDatabase();
+applyServerPerformanceProfile(getSettings().gamingMode === 1);
 
 const app = createApp();
 

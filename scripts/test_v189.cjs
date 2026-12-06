@@ -138,6 +138,30 @@ async function main() {
     const r2 = getDb().prepare("SELECT sort_order FROM songs WHERE id = ?").get(song2.id);
     assert.equal(r2.sort_order, 1);
 
+    // 8. Gaming Mode setting defaults to 0, persists boolean/0/1, and leaves downloads intact
+    const s0 = await req("GET", "/api/settings", { headers: { Host: `127.0.0.1:${port}` } });
+    assert.equal(s0.status, 200);
+    assert.equal(s0.body.settings.gamingMode, 0);
+
+    const s1 = await req("PATCH", "/api/settings", {
+      headers: { Host: `127.0.0.1:${port}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ gamingMode: true }),
+    });
+    assert.equal(s1.status, 200);
+    assert.equal(s1.body.settings.gamingMode, 1);
+
+    const dlEngine = await req("GET", "/api/download/engine", {
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    assert.equal(dlEngine.status, 200);
+
+    const s2 = await req("PATCH", "/api/settings", {
+      headers: { Host: `127.0.0.1:${port}`, "Content-Type": "application/json" },
+      body: JSON.stringify({ gamingMode: 0 }),
+    });
+    assert.equal(s2.status, 200);
+    assert.equal(s2.body.settings.gamingMode, 0);
+
     console.log("All v1.8.9 behavioral tests passed!");
   } finally {
     await new Promise((resolve) => server.close(resolve));

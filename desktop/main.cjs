@@ -112,6 +112,25 @@ const WEB_DIR = app.isPackaged
 
 const READY_RE = /^OPA_SERVER_READY (\d+)$/m;
 
+const prefsFile = path.join(DATA_DIR, "desktop-preferences.json");
+const prefsKeys = new Set(["opera-session", "opera-theme", "opera-gaming-mode"]);
+
+function readInitialGamingMode() {
+  try {
+    const saved = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
+    return saved?.["opera-gaming-mode"] === "1";
+  } catch {
+    return false;
+  }
+}
+
+let gamingMode = readInitialGamingMode();
+if (gamingMode) {
+  app.commandLine.appendSwitch("disk-cache-size", "20971520");
+  app.commandLine.appendSwitch("media-cache-size", "10485760");
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256");
+}
+
 let mainWindow = null;
 let tray = null;
 let serverProc = null;
@@ -120,6 +139,42 @@ let prevAppOrigin = "";
 let quitting = false;
 let nowPlayingTitle = APP_NAME;
 let isPlaying = false;
+
+function trimWindowMemory() {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    void mainWindow.webContents.session.clearCache().catch(() => undefined);
+    void mainWindow.webContents.session.clearCodeCaches({}).catch(() => undefined);
+  } catch {
+    /* ignore */
+  }
+}
+
+function applyDesktopPerformanceProfile(enabled) {
+  const prio = enabled
+    ? os.constants.priority.PRIORITY_BELOW_NORMAL
+    : os.constants.priority.PRIORITY_NORMAL;
+  try {
+    os.setPriority(process.pid, prio);
+  } catch {
+    /* ignore */
+  }
+  if (serverProc && serverProc.pid) {
+    try {
+      os.setPriority(serverProc.pid, prio);
+    } catch {
+      /* ignore */
+    }
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      mainWindow.webContents.setBackgroundThrottling(true);
+    } catch {
+      /* ignore */
+    }
+    if (enabled) trimWindowMemory();
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Single instance — a second launch focuses the existing window instead of
@@ -188,6 +243,7 @@ function startServer() {
     stdio: ["ignore", "pipe", "pipe"],
     windowsHide: true,
   });
+  applyDesktopPerformanceProfile(gamingMode);
 
   let buffer = "";
   serverProc.stdout.on("data", (chunk) => {
@@ -403,6 +459,19 @@ function openWindow(port) {
     }
   });
 
+  const notifyVisibility = (visible) => {
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send("window:visibility", visible);
+    }
+    if (!visible && gamingMode) trimWindowMemory();
+  };
+  mainWindow.on("hide", () => notifyVisibility(false));
+  mainWindow.on("minimize", () => notifyVisibility(false));
+  mainWindow.on("show", () => notifyVisibility(true));
+  mainWindow.on("restore", () => notifyVisibility(true));
+
+  applyDesktopPerformanceProfile(gamingMode);
+
   // Never quit when the window closes — the app lives in the tray. The
   // listener itself lives at module scope (registered once below); it used to
   // sit in here, where a recreated window would stack a fresh copy each time.
@@ -437,6 +506,12 @@ function buildMenu() {
     { label: "Next", click: () => sendTrayCommand("next") },
     { label: "Previous", click: () => sendTrayCommand("prev") },
     { type: "separator" },
+    {
+      label: "Gaming Mode",
+      type: "checkbox",
+      checked: gamingMode,
+      click: () => sendTrayCommand("toggle-gaming-mode"),
+    },
     { label: "Show Opera Music", click: showMainWindow },
     { label: "Quit", click: quitApp },
   ]);
@@ -508,14 +583,8 @@ function isAppFrame(event, allowPrevOrigin = false) {
 
 // The server gets a new HTTP origin at each start, so renderer localStorage
 // cannot retain the playback session or theme across desktop launches.
-const prefsFile = path.join(DATA_DIR, "desktop-preferences.json");
-const prefsKeys = new Set(["opera-session", "opera-theme"]);
 let prefs;
-ipcMain.on("app:read-preferences", (event) => {
-  if (!isAppFrame(event)) {
-    event.returnValue = null;
-    return;
-  }
+function loadPrefsMap() {
   if (!prefs) {
     try {
       const saved = JSON.parse(fs.readFileSync(prefsFile, "utf8"));
@@ -526,7 +595,26 @@ ipcMain.on("app:read-preferences", (event) => {
       prefs = {};
     }
   }
-  event.returnValue = prefs;
+  return prefs;
+}
+
+function savePrefsMap(next) {
+  const tmp = prefsFile + ".tmp";
+  try {
+    fs.mkdirSync(path.dirname(prefsFile), { recursive: true });
+    fs.writeFileSync(tmp, JSON.stringify(next));
+    fs.renameSync(tmp, prefsFile);
+  } catch (err) {
+    console.warn("[desktop] could not save preferences:", err.message);
+  }
+}
+
+ipcMain.on("app:read-preferences", (event) => {
+  if (!isAppFrame(event)) {
+    event.returnValue = null;
+    return;
+  }
+  event.returnValue = loadPrefsMap();
 });
 
 ipcMain.on("app:write-preference", (event, key, value) => {
@@ -534,13 +622,17 @@ ipcMain.on("app:write-preference", (event, key, value) => {
       (value !== null && (typeof value !== "string" || value.length > 524288))) return;
   if (value === null) delete prefs[key];
   else prefs[key] = value;
-  const tmp = prefsFile + ".tmp";
-  try {
-    fs.writeFileSync(tmp, JSON.stringify(prefs));
-    fs.renameSync(tmp, prefsFile);
-  } catch (err) {
-    console.warn("[desktop] could not save preferences:", err.message);
-  }
+  savePrefsMap(prefs);
+});
+
+ipcMain.on("app:set-gaming-mode", (event, enabled) => {
+  if (!isAppFrame(event)) return;
+  gamingMode = !!enabled;
+  const map = loadPrefsMap();
+  map["opera-gaming-mode"] = gamingMode ? "1" : "0";
+  savePrefsMap(map);
+  tray?.setContextMenu(buildMenu());
+  applyDesktopPerformanceProfile(gamingMode);
 });
 
 ipcMain.on("tray:now-playing", (event, payload) => {

@@ -1659,3 +1659,21 @@ input[type="range"]:focus-visible { outline: 2px solid var(--text); outline-offs
     transition-duration: 0.01ms !important;
   }
 }
+
+/* ==========================================================================
+   Gaming Mode — zero animation/blur GPU cost while keeping UI & downloads crisp
+   ========================================================================== */
+[data-gaming="1"] *, [data-gaming="1"] *::before, [data-gaming="1"] *::after {
+  animation: none !important;
+  transition: none !important;
+  will-change: auto !important;
+}
+[data-gaming="1"] .hd-dl,
+[data-gaming="1"] .modal-backdrop,
+[data-gaming="1"] .toast {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+[data-gaming="1"] .dl-wave {
+  display: none !important;
+}

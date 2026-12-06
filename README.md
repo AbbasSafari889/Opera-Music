@@ -8,7 +8,7 @@
 
 [![CI](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/ci.yml)
 [![Release](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml/badge.svg)](https://github.com/AbbasSafari889/Opera-Music/actions/workflows/release.yml)
-[![Version](https://img.shields.io/badge/Version-1.9.0-blue.svg)](#4--run--build-commands)
+[![Version](https://img.shields.io/badge/Version-1.9.1-blue.svg)](#4--run--build-commands)
 [![Platform](https://img.shields.io/badge/Platforms-Windows%2010%2F11%20%7C%20Web-orange.svg)](#desktop-app)
 [![Node.js](https://img.shields.io/badge/Node.js-%E2%89%A5%2022.13.0-brightgreen.svg)](#requirements)
 [![Python](https://img.shields.io/badge/Python%20Engine-%E2%89%A5%203.12-3776AB.svg)](#the-engine)
@@ -17,7 +17,7 @@
 [![Font License](https://img.shields.io/badge/Font%20License-OFL%201.1-lightgrey.svg)](web/public/fonts/LICENSE-FONTS.txt)
 [![Privacy](https://img.shields.io/badge/Privacy-100%25%20Local--First-purple.svg)](#12--security--privacy-notes)
 
-[Download v1.9.0](#pre-built-binaries-windows) · [Quick Start](#development) · [Architecture](#1--architecture) · [CI & Releases](#ci--automated-releases) · [REST API](#rest-api-reference) · [Troubleshooting](#troubleshooting)
+[Download v1.9.1](#pre-built-binaries-windows) · [Quick Start](#development) · [Architecture](#1--architecture) · [CI & Releases](#ci--automated-releases) · [REST API](#rest-api-reference) · [Troubleshooting](#troubleshooting)
 
 </div>
 
@@ -59,26 +59,27 @@ no telemetry of any kind. It runs two ways:
 > **Node.js ≥ 22.13.0** (or ≥ 23.4.0). Run `node --version` first. The rest of the stack
 > needs no native modules — everything is pure JavaScript/TypeScript.
 
-### What's New in v1.9.0
+### What's New in v1.9.1
 
-- **Windows 10 & 11 installer & desktop reliability:**
-  - Fixed `nsDialogs::Create 1018` in [`build/installer.nsh`](build/installer.nsh) and converted the custom data-folder page to consistent dialog units (`u`) so high-DPI displays render cleanly without clipped controls; normalized trailing slashes in custom data paths.
-  - Added a clean OS guard (`WinVer.nsh` / `${AtLeastWin10}`) so Windows 7 / 8 / 8.1 users receive a clear explanation instead of a broken install (LAN browser access from another machine remains supported).
-  - Set `app.setAppUserModelId("com.local.opera-music")` for proper Windows 10/11 taskbar grouping & SMTC attribution, shipped native multi-DPI `icon.ico` for crisp tray/window icons, eliminated console-flash on shutdown (`windowsHide: true` for `taskkill`), added `ready-to-show` window reveal (with 3s fallback) and `render-process-gone` crash recovery + `OPERA_DISABLE_GPU=1` support.
-  - Added portable data-dir discovery (`PORTABLE_EXECUTABLE_DIR\opera-music.conf` or `Opera Music Data`) for zero-config portable setups.
+- **Gaming Mode (4 GB RAM / low-CPU / zero-interference profile):** toggleable from the top header (gamepad orb), **Settings → Performance**, or the Windows System Tray:
+  - Stops and unloads animated MP4 covers when hidden/minimized to tray, freeing video decoder threads and GPU frame buffers.
+  - Disables CSS animations, transitions, `will-change`, and `backdrop-filter` blurs; shrinks virtualized song-list overscan (`10` → `2`); throttles background React `timeupdate` renders.
+  - Trims Chromium HTTP/code caches on hide/minimize, caps startup disk/media/V8 heap caches (`--max-old-space-size=256`), shrinks SQLite page cache (`PRAGMA shrink_memory`), and lowers background process priority (`PRIORITY_BELOW_NORMAL`) while keeping **Downloads 100% enabled**.
+- **Always-on offscreen & hidden video auto-stop:** live MP4 covers in `CoverArt` and `Folders` automatically pause via `IntersectionObserver`, `visibilitychange`, and Electron window hide/minimize events.
 
 <details>
-<summary>Previous release highlights (v1.8.9) & verified test coverage</summary>
+<summary>Previous release highlights (v1.9.0 &amp; v1.8.9) &amp; verified test coverage</summary>
 
-- **39-bug stability & hardening sweep** across `server/`, `engine/`, `web/`, `desktop/`, and the NSIS installer.
-- **Automated GitHub Actions CI & Windows Releases** ([`ci.yml`](.github/workflows/ci.yml), [`release.yml`](.github/workflows/release.yml)) — every commit and `v*` tag is verified across all test suites and packaged on `windows-latest` with `SHA256SUMS.txt`.
-- **Stronger security & validation:** strict LAN Host/Origin gate with safe mDNS (`<host>.local`) & bracketed IPv6 support, MIME + magic-byte cover verification (`415` on invalid uploads), and `sources` URL allowlist validation on `/api/download/start`.
-- **Library & UI reliability:** cycle-safe `app_folders` tree traversal, blank `artist`/`album` overrides preserved across rescans, deduplicated `reorderSongs`, and hardened download engine error/cancellation handling.
-- **Python engine (`pytest`):** 201 tests passing (`engine/tests/`, including `test_v189.py`)
-- **End-to-end self-check (`npm test`):** `scripts/selfcheck.cjs`
-- **Bug-hunt suite (`npm run test:hunt`):** 93 checks (`scripts/test_bug_hunt.cjs`)
-- **Regression sweep (`npm run test:sweep`):** 66 + 1.8.9 + 1.9.0 checks (`scripts/test_fixes_sweep.cjs`)
-- **v1.8.9 behavioral tests (`node scripts/test_v189.cjs`):** Host gate, query validation, cover MIME/magic bytes, overrides, cycles, and reorder dedup
+- **v1.9.0 — Windows 10 &amp; 11 installer &amp; desktop reliability:**
+  - Fixed `nsDialogs::Create 1018` in [`build/installer.nsh`](build/installer.nsh), converted the custom data-folder page to High-DPI dialog units (`u`), normalized trailing slashes, and added a clean OS guard (`WinVer.nsh` / `${AtLeastWin10}`) for Windows 7 / 8 / 8.1.
+  - Added `app.setAppUserModelId("com.local.opera-music")`, native multi-DPI `icon.ico` for taskbar &amp; tray, console-free `taskkill` (`windowsHide: true`), `ready-to-show` window reveal, `render-process-gone` crash recovery, `OPERA_DISABLE_GPU=1`, and portable data-dir discovery (`PORTABLE_EXECUTABLE_DIR`).
+- **v1.8.9 — 39-bug stability &amp; hardening sweep** across `server/`, `engine/`, `web/`, `desktop/`, and the NSIS installer, plus automated GitHub Actions CI &amp; Windows Releases ([`ci.yml`](.github/workflows/ci.yml), [`release.yml`](.github/workflows/release.yml)) with `SHA256SUMS.txt`.
+- **Verified test coverage:**
+  - **Python engine (`pytest`):** 201 tests passing (`engine/tests/`, including `test_v189.py`)
+  - **End-to-end self-check (`npm test`):** `scripts/selfcheck.cjs`
+  - **Bug-hunt suite (`npm run test:hunt`):** 93 checks (`scripts/test_bug_hunt.cjs`)
+  - **Regression sweep (`npm run test:sweep`):** 66 + 1.8.9 + 1.9.0 + Gaming Mode checks (`scripts/test_fixes_sweep.cjs`)
+  - **Behavioral tests (`node scripts/test_v189.cjs`):** Host gate, query validation, cover MIME/magic bytes, overrides, cycles, reorder dedup, and Gaming Mode API
 
 </details>
 
@@ -257,7 +258,8 @@ opera-music/
         ├── state/AppContext.tsx  # queue, settings, session, MediaSession, tray bridge
         ├── downloadStore.ts  # global download lifecycle (poll, finalize, resume)
         ├── live.ts           # cross-view event bus + per-URL cover cache keys
-        ├── hooks/            # useKeyboard · usePaginatedSongs · usePresence
+        ├── hooks/            # useKeyboard · usePaginatedSongs · usePresence ·
+        │                     #   usePageVisible · useVideoActivity · useReducedMotion
         ├── components/       # Sidebar · PlayerBar · SongList · QueuePanel ·
         │                     #   NowPlayingPanel · CoverArt · CoverPicker · Modal ·
         │                     #   ContextMenu · DownloadBubble · ProgressRing · …
@@ -297,7 +299,7 @@ opera-music/
 
 ### Pre-built Binaries (Windows)
 
-Ready-to-run **Windows 10 (64-bit) & Windows 11** packages for **v1.9.0** are built automatically on GitHub Actions (`windows-latest`) and published to the
+Ready-to-run **Windows 10 (64-bit) & Windows 11** packages for **v1.9.1** are built automatically on GitHub Actions (`windows-latest`) and published to the
 [Releases page](https://github.com/AbbasSafari889/Opera-Music/releases/latest)
 (building locally writes the same installers to `release/`):
 
@@ -305,9 +307,9 @@ Ready-to-run **Windows 10 (64-bit) & Windows 11** packages for **v1.9.0** are bu
 
 | Package | Description |
 |---|---|
-| [`Opera-Music-Setup-1.9.0.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/Opera-Music-Setup-1.9.0.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
-| [`Opera-Music-Portable-1.9.0.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/Opera-Music-Portable-1.9.0.exe) | **Portable Executable:** Standalone single-file, zero installation required |
-| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.0/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
+| [`Opera-Music-Setup-1.9.1.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/Opera-Music-Setup-1.9.1.exe) | **NSIS Installer:** Full Windows setup with custom data directory selection and uninstaller |
+| [`Opera-Music-Portable-1.9.1.exe`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/Opera-Music-Portable-1.9.1.exe) | **Portable Executable:** Standalone single-file, zero installation required |
+| [`SHA256SUMS.txt`](https://github.com/AbbasSafari889/Opera-Music/releases/download/v1.9.1/SHA256SUMS.txt) | **Checksums:** SHA-256 verification hashes for both Windows executables |
 
 When upgrading, keep the same data directory to open your existing library,
 favorites, folders, play history, and covers. The installer remembers the
@@ -775,7 +777,7 @@ indexes are created, and — because installing a new version must never cost th
 a **rolling `library.db.bak` snapshot is taken before the first schema upgrade** of a
 session (fresh databases and no-op boots skip it).
 
-**Updating is in-place.** 1.8.4–1.9.0 add no breaking table or column changes, so an
+**Updating is in-place.** 1.8.4–1.9.1 add no breaking table or column changes, so an
 existing 1.8.x `library.db` opens unchanged; the installer keeps the data folder
 chosen previously, and the pre-update snapshot still runs before any future
 column migration.

@@ -1,6 +1,6 @@
 {
   "name": "@opera-music/desktop",
-  "version": "1.9.0",
+  "version": "1.9.1",
   "private": true,
   "description": "Opera Music desktop shell (Electron + tray).",
   "license": "GPL-3.0-only",

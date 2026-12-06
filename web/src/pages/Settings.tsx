@@ -442,6 +442,28 @@ export function Settings() {
             <p className="hint">System follows your device's light/dark preference.</p>
           </section>
 
+          <section className="card">
+            <h2>Performance</h2>
+            <div className="setting-row">
+              <label htmlFor="gaming-mode-toggle">Gaming Mode</label>
+              <button
+                id="gaming-mode-toggle"
+                type="button"
+                role="switch"
+                aria-checked={!!settings.gamingMode}
+                className={`toggle ${settings.gamingMode ? "on" : ""}`}
+                onClick={() => saveSettings({ gamingMode: settings.gamingMode ? 0 : 1 })}
+              >
+                <span className="knob" />
+              </button>
+            </div>
+            <p className="hint">
+              Optimizes Opera Music for low-RAM (4 GB) and gaming PCs: stops &amp; unloads
+              animated MP4 covers when hidden, disables UI animations &amp; blur effects, trims
+              memory/cache, and lowers background CPU priority. Downloads stay fully active.
+            </p>
+          </section>
+
           {window.desktopBridge && (
             <section className="card">
               <h2>Startup</h2>

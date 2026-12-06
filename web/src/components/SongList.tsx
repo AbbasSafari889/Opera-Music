@@ -48,11 +48,11 @@ export function SongList({
   removeOnUnfavorite = false,
   emptyMessage = "No songs here yet.",
 }: SongListProps) {
-  const { currentSong, playing, playSong, playNext, addToQueue, setQueue, togglePlay } = useApp();
+  const { currentSong, playing, playSong, playNext, addToQueue, setQueue, togglePlay, gamingMode } = useApp();
   const [editId, setEditId] = useState<number | null>(null);
   const [menu, setMenu] = useState<{ song: Song; x: number; y: number } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
-  const [range, setRange] = useState({ start: 0, end: 40 });
+  const [range, setRange] = useState({ start: 0, end: gamingMode ? 20 : 40 });
 
   const editSong = songs.find((s) => s.id === editId) ?? null;
 
@@ -126,13 +126,14 @@ export function SongList({
     if (!el) return;
     const st = el.scrollTop;
     const vh = el.clientHeight;
-    const rawStart = Math.max(0, Math.floor(st / ROW_H) - 10);
+    const overscan = gamingMode ? 2 : 10;
+    const rawStart = Math.max(0, Math.floor(st / ROW_H) - overscan);
     const start = Math.min(rawStart, Math.max(0, songs.length - 1));
-    const end = Math.max(start, Math.min(songs.length, Math.ceil((st + vh) / ROW_H) + 10));
+    const end = Math.max(start, Math.min(songs.length, Math.ceil((st + vh) / ROW_H) + overscan));
     // Bail out when nothing moved, so scroll events that don't change the
     // window don't schedule a render.
     setRange((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
-  }, [songs.length]);
+  }, [songs.length, gamingMode]);
 
   useEffect(() => {
     const el = scrollRef.current;

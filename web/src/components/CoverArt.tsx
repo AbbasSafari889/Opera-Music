@@ -1,6 +1,9 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { coverVersion, onCovers, onSongs } from "../live";
 import { useReducedMotion } from "../hooks/useReducedMotion";
+import { usePageVisible } from "../hooks/usePageVisible";
+import { useVideoActivity } from "../hooks/useVideoActivity";
+import { useApp } from "../state/AppContext";
 
 /**
  * Default placeholder shown when a song/folder has no cover art.
@@ -62,12 +65,17 @@ interface CoverArtProps {
 export function CoverArt({ src, video = false, alt = "", size = 96, className = "" }: CoverArtProps) {
   const [failed, setFailed] = useState(false);
   const [loaded, setLoaded] = useState(false);
+  const { gamingMode } = useApp();
   const reducedMotion = useReducedMotion();
+  const pageVisible = usePageVisible();
+  const staticOnly = reducedMotion || gamingMode;
   // Per-URL revision: only the cover that was actually replaced changes its
   // query string, so one upload no longer refetches every thumbnail on screen.
   const [rev, setRev] = useState(() => coverVersion(src));
   const revRef = useRef(rev);
   const imgRef = useRef<HTMLImageElement>(null);
+  const videoRef = useRef<HTMLVideoElement>(null);
+  useVideoActivity(videoRef, video && !staticOnly, pageVisible);
 
   // Reset both pieces whenever the source changes, so a stale "failed"/"loaded"
   // from a previous URL never hides or prematurely reveals the new cover.
@@ -117,17 +125,23 @@ export function CoverArt({ src, video = false, alt = "", size = 96, className = 
   }
 
   if (video) {
+    // In Gaming Mode while the window is hidden/minimized/in tray, unmount the
+    // <video> element completely so Chromium frees its decoder & frame buffers.
+    if (gamingMode && !pageVisible) {
+      return <DefaultCover size={size} className={className} />;
+    }
     return (
       <video
+        ref={videoRef}
         className={`cover-art cover-video ${className}`}
         width={size}
         height={size}
         src={finalUrl}
-        autoPlay={!reducedMotion}
+        autoPlay={!staticOnly && pageVisible}
         muted
-        loop={!reducedMotion}
+        loop={!staticOnly}
         playsInline
-        preload={reducedMotion ? "metadata" : "auto"}
+        preload={staticOnly ? "metadata" : "auto"}
         aria-label={alt || undefined}
         onError={() => setFailed(true)}
       />

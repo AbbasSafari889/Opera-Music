@@ -249,4 +249,27 @@ checkPattern("desktop/main.cjs", [
 checkPattern("server/src/services/unstreamService.ts", [/taskkill[\s\S]{0,120}windowsHide:\s*true/]);
 checkPattern("desktop/package.json", [/brand\/icon\.ico/, /uninstallDisplayName/]);
 
-console.log("All 66 + 1.8.9 + 1.9.0 sweep checks verified successfully!");
+// ===========================================================================
+// Gaming Mode — low RAM/CPU/GPU optimization + offscreen/hidden video pause
+// ===========================================================================
+checkPattern("server/src/routes/settings.ts", [/"gamingMode"/, /case "gamingMode":/]);
+checkPattern("server/src/services/settingsService.ts", [
+  /applyServerPerformanceProfile/,
+  /PRAGMA shrink_memory/,
+  /PRIORITY_BELOW_NORMAL/,
+]);
+checkPattern("desktop/main.cjs", [
+  /app:set-gaming-mode/,
+  /window:visibility/,
+  /clearCache/,
+  /PRIORITY_BELOW_NORMAL/,
+  /Gaming Mode/,
+]);
+checkPattern("web/src/hooks/useVideoActivity.ts", [/IntersectionObserver/, /\.pause\(\)/]);
+checkPattern("web/src/components/CoverArt.tsx", [/useVideoActivity/, /usePageVisible/]);
+checkPattern("web/src/pages/Folders.tsx", [/useVideoActivity/, /usePageVisible/]);
+checkPattern("web/src/styles/global.css", [/\[data-gaming="1"\]/, /backdrop-filter: none !important/]);
+checkPattern("web/src/pages/Settings.tsx", [/gaming-mode-toggle/, /aria-checked=\{!!settings\.gamingMode\}/]);
+checkPattern("web/src/components/AppHeader.tsx", [/hd-gaming/, /GamepadIcon/]);
+
+console.log("All 66 + 1.8.9 + 1.9.0 + Gaming Mode sweep checks verified successfully!");

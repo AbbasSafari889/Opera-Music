@@ -1,7 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useApp } from "../state/AppContext";
 import { DownloadBubble } from "./DownloadBubble";
-import { GearIcon, HomeIcon, ImageIcon, SearchIcon, XMarkIcon } from "./icons";
+import { GamepadIcon, GearIcon, HomeIcon, ImageIcon, SearchIcon, XMarkIcon } from "./icons";
 
 /**
  * Global header: Settings ○ → Home ○ → search, plus a Now-Playing panel toggle.
@@ -9,7 +9,7 @@ import { GearIcon, HomeIcon, ImageIcon, SearchIcon, XMarkIcon } from "./icons";
  * typing jumps to Library where the results render.
  */
 export function AppHeader() {
-  const { page, setPage, search, setSearch, npOpen, setNpOpen, currentSong } = useApp();
+  const { page, setPage, search, setSearch, npOpen, setNpOpen, currentSong, gamingMode, toggleGamingMode } = useApp();
   const inputRef = useRef<HTMLInputElement>(null);
 
   // Ctrl+F (global shortcut) focuses this input from any page.
@@ -75,6 +75,17 @@ export function AppHeader() {
       </div>
 
       <div className="hd-spacer" />
+
+      <button
+        type="button"
+        className={`hd-orb hd-gaming ${gamingMode ? "active" : ""}`}
+        title={gamingMode ? "Gaming Mode: ON (click to disable)" : "Gaming Mode: OFF (low RAM & CPU for games)"}
+        aria-label="Toggle Gaming Mode"
+        aria-pressed={gamingMode}
+        onClick={toggleGamingMode}
+      >
+        <GamepadIcon size={19} />
+      </button>
 
       <button
         type="button"

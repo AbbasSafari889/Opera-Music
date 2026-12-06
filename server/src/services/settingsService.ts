@@ -1,3 +1,4 @@
+import os from "node:os";
 import { getDb } from "../db.js";
 import type { Settings } from "../types.js";
 
@@ -9,6 +10,7 @@ const DEFAULTS: Settings = {
   volume: 0.8,
   repeatMode: "off",
   shuffle: 0,
+  gamingMode: 0,
   scanDir: "",
   shortcuts: {},
 };
@@ -45,8 +47,40 @@ export function getSettings(): Settings {
   }
 }
 
+/**
+ * Tune SQLite page cache and process scheduling priority for Gaming Mode.
+ * Downloads and audio streaming stay completely enabled; only memory footprint
+ * and background CPU contention are minimized.
+ */
+export function applyServerPerformanceProfile(gamingMode: boolean): void {
+  try {
+    const db = getDb();
+    if (gamingMode) {
+      db.exec("PRAGMA cache_size = -1024;");
+      db.exec("PRAGMA shrink_memory;");
+    } else {
+      db.exec("PRAGMA cache_size = -4000;");
+    }
+  } catch {
+    /* DB may not be open yet in unit tests */
+  }
+  try {
+    os.setPriority(
+      process.pid,
+      gamingMode
+        ? os.constants.priority.PRIORITY_BELOW_NORMAL
+        : os.constants.priority.PRIORITY_NORMAL,
+    );
+  } catch {
+    /* Restricted environments may forbid changing priority */
+  }
+}
+
 export function updateSettings(patch: Partial<Settings>): Settings {
   const next = { ...getSettings(), ...patch };
   setStmt().run("app", JSON.stringify(next));
+  if ("gamingMode" in patch) {
+    applyServerPerformanceProfile(next.gamingMode === 1);
+  }
   return next;
 }

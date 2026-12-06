@@ -18,6 +18,7 @@ const ALLOWED_KEYS: ReadonlyArray<keyof Settings> = [
   "volume",
   "repeatMode",
   "shuffle",
+  "gamingMode",
   "scanDir",
   "shortcuts",
 ];
@@ -48,6 +49,10 @@ function sanitizePatch(body: unknown): Partial<Settings> {
       case "shuffle":
         if (typeof v === "number") out.shuffle = v ? 1 : 0;
         else if (typeof v === "boolean") out.shuffle = v ? 1 : 0;
+        break;
+      case "gamingMode":
+        if (typeof v === "number") out.gamingMode = v ? 1 : 0;
+        else if (typeof v === "boolean") out.gamingMode = v ? 1 : 0;
         break;
       case "scanDir":
         // Cap the length so an unbounded string can never bloat the settings

@@ -52,6 +52,7 @@ export interface Settings {
   volume: number;
   repeatMode: "off" | "all" | "one";
   shuffle: number;
+  gamingMode: number;
   scanDir: string;
   /** User overrides for keyboard shortcuts (action -> combo string). */
   shortcuts: Partial<Record<string, string>>;
