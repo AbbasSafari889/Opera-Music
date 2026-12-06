@@ -125,9 +125,9 @@ export function CoverArt({ src, video = false, alt = "", size = 96, className = 
   }
 
   if (video) {
-    // In Gaming Mode while the window is hidden/minimized/in tray, unmount the
-    // <video> element completely so Chromium frees its decoder & frame buffers.
-    if (gamingMode && !pageVisible) {
+    // In Gaming Mode, skip <video> decoders completely for small list thumbnails
+    // or whenever the window is hidden/minimized/in tray.
+    if (gamingMode && (size <= 64 || !pageVisible)) {
       return <DefaultCover size={size} className={className} />;
     }
     return (

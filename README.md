@@ -61,10 +61,11 @@ no telemetry of any kind. It runs two ways:
 
 ### What's New in v1.9.1
 
-- **Gaming Mode (4 GB RAM / low-CPU / zero-interference profile):** toggleable from the top header (gamepad orb), **Settings → Performance**, or the Windows System Tray:
-  - Stops and unloads animated MP4 covers when hidden/minimized to tray, freeing video decoder threads and GPU frame buffers.
-  - Disables CSS animations, transitions, `will-change`, and `backdrop-filter` blurs; shrinks virtualized song-list overscan (`10` → `2`); throttles background React `timeupdate` renders.
-  - Trims Chromium HTTP/code caches on hide/minimize, caps startup disk/media/V8 heap caches (`--max-old-space-size=256`), shrinks SQLite page cache (`PRAGMA shrink_memory`), and lowers background process priority (`PRIORITY_BELOW_NORMAL`) while keeping **Downloads 100% enabled**.
+- **Ultra-Low RAM Gaming Mode (4 GB RAM / low-CPU / zero-interference profile):** toggleable from the top header (gamepad orb), **Settings → Performance**, or the Windows System Tray:
+  - **GPU-off Ultra-Low RAM boot:** when enabled, disables Chromium hardware acceleration (`app.disableHardwareAcceleration()`, eliminating the ~100+ MB GPU process & VRAM usage), caps renderer processes (`--renderer-process-limit=1`), and tightens disk/media/V8 heap caps (`--max-old-space-size=96` renderer, `64` MB server).
+  - **UI hibernation on minimize/tray:** when hidden or minimized to tray in Gaming Mode, the React UI tree unmounts into a minimal placeholder and purges Blink/V8/Chromium caches (`webFrame.clearCache()`, `session.clearCache()`, `POST /api/settings/trim`) while audio playback & downloads keep running uninterrupted.
+  - **Idle engine auto-shutdown:** automatically stops the Python download sidecar when no downloads are active (freeing ~80–110 MB RAM), re-spawning it lazily on the next download — **Downloads stay 100% enabled**.
+  - **Lean UI & SQLite:** disables CSS animations/transitions/blur, skips `<video>` decoders for small thumbnails & folder collages, shrinks pagination (`60` rows) & virtualized overscan (`10` → `2`), throttles background React updates, shrinks SQLite cache (`PRAGMA cache_size = -512; PRAGMA shrink_memory;`), and lowers background CPU priority (`PRIORITY_BELOW_NORMAL`).
 - **Always-on offscreen & hidden video auto-stop:** live MP4 covers in `CoverArt` and `Folders` automatically pause via `IntersectionObserver`, `visibilitychange`, and Electron window hide/minimize events.
 
 <details>

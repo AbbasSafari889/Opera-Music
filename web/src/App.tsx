@@ -7,6 +7,7 @@ import { MobileNav } from "./components/MobileNav";
 import { useApp } from "./state/AppContext";
 import { useKeyboard } from "./hooks/useKeyboard";
 import { usePresence } from "./hooks/usePresence";
+import { usePageVisible } from "./hooks/usePageVisible";
 import { mergeShortcuts } from "./shortcuts";
 import { onToast, toast, type ToastDetail } from "./toast";
 import { AlertCircleIcon, CheckCircleIcon, XMarkIcon } from "./components/icons";
@@ -19,7 +20,9 @@ import { Settings } from "./pages/Settings";
 import { Downloads } from "./pages/Downloads";
 
 export default function App() {
-  const { page, setPage, togglePlay, next, prev, seekBy, settings, npOpen } = useApp();
+  const { page, setPage, togglePlay, next, prev, seekBy, settings, npOpen, gamingMode } = useApp();
+  const pageVisible = usePageVisible();
+  const hibernated = gamingMode && !pageVisible;
 
   // Defaults + whatever the user remapped in Settings (persisted server-side).
   const shortcuts = useMemo(() => mergeShortcuts(settings.shortcuts), [settings.shortcuts]);
@@ -181,6 +184,18 @@ export default function App() {
       window.removeEventListener("drop", onDrop);
     };
   }, [handleDrop]);
+
+  useEffect(() => {
+    if (!hibernated) return;
+    const id = window.setTimeout(() => {
+      window.desktopBridge?.clearRendererCache?.();
+    }, 150);
+    return () => window.clearTimeout(id);
+  }, [hibernated]);
+
+  if (hibernated) {
+    return <div className="app gaming-hibernated" aria-hidden="true" />;
+  }
 
   return (
     <div className={`app ${npOpen ? "np-open" : ""}`}>

@@ -155,6 +155,12 @@ async function main() {
     });
     assert.equal(dlEngine.status, 200);
 
+    const trimRes = await req("POST", "/api/settings/trim", {
+      headers: { Host: `127.0.0.1:${port}` },
+    });
+    assert.equal(trimRes.status, 200);
+    assert.equal(trimRes.body.ok, true);
+
     const s2 = await req("PATCH", "/api/settings", {
       headers: { Host: `127.0.0.1:${port}`, "Content-Type": "application/json" },
       body: JSON.stringify({ gamingMode: 0 }),

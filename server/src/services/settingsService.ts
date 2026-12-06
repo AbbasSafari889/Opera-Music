@@ -1,5 +1,6 @@
 import os from "node:os";
 import { getDb } from "../db.js";
+import { setEngineIdleShutdown, stopEngineIfIdle } from "./unstreamService.js";
 import type { Settings } from "../types.js";
 
 /**
@@ -56,13 +57,25 @@ export function applyServerPerformanceProfile(gamingMode: boolean): void {
   try {
     const db = getDb();
     if (gamingMode) {
-      db.exec("PRAGMA cache_size = -1024;");
+      db.exec("PRAGMA cache_size = -512;");
+      db.exec("PRAGMA mmap_size = 0;");
       db.exec("PRAGMA shrink_memory;");
     } else {
       db.exec("PRAGMA cache_size = -4000;");
     }
   } catch {
     /* DB may not be open yet in unit tests */
+  }
+  if (gamingMode && typeof globalThis.gc === "function") {
+    try {
+      globalThis.gc();
+    } catch {
+      /* ignore */
+    }
+  }
+  setEngineIdleShutdown(gamingMode);
+  if (gamingMode) {
+    void stopEngineIfIdle(0);
   }
   try {
     os.setPriority(
@@ -74,6 +87,22 @@ export function applyServerPerformanceProfile(gamingMode: boolean): void {
   } catch {
     /* Restricted environments may forbid changing priority */
   }
+}
+
+export async function trimServerMemory(): Promise<void> {
+  try {
+    getDb().exec("PRAGMA shrink_memory;");
+  } catch {
+    /* ignore */
+  }
+  if (typeof globalThis.gc === "function") {
+    try {
+      globalThis.gc();
+    } catch {
+      /* ignore */
+    }
+  }
+  await stopEngineIfIdle(30_000);
 }
 
 export function updateSettings(patch: Partial<Settings>): Settings {

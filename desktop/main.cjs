@@ -125,10 +125,21 @@ function readInitialGamingMode() {
 }
 
 let gamingMode = readInitialGamingMode();
+const startedInGamingMode = gamingMode;
 if (gamingMode) {
-  app.commandLine.appendSwitch("disk-cache-size", "20971520");
-  app.commandLine.appendSwitch("media-cache-size", "10485760");
-  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=256");
+  // Eliminate the ~100–160 MB Chromium GPU process + VRAM allocation completely.
+  app.disableHardwareAcceleration();
+  app.commandLine.appendSwitch("renderer-process-limit", "1");
+  app.commandLine.appendSwitch("disk-cache-size", "10485760");
+  app.commandLine.appendSwitch("media-cache-size", "4194304");
+  app.commandLine.appendSwitch("js-flags", "--max-old-space-size=96 --optimize-for-size --expose-gc");
+  app.commandLine.appendSwitch("disable-gpu-shader-disk-cache");
+  app.commandLine.appendSwitch("disable-background-networking");
+  app.commandLine.appendSwitch("disable-component-update");
+  app.commandLine.appendSwitch("disable-domain-reliability");
+  app.commandLine.appendSwitch("disable-sync");
+  app.commandLine.appendSwitch("no-pings");
+  app.commandLine.appendSwitch("metrics-recording-only");
 }
 
 let mainWindow = null;
@@ -141,12 +152,32 @@ let nowPlayingTitle = APP_NAME;
 let isPlaying = false;
 
 function trimWindowMemory() {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  try {
-    void mainWindow.webContents.session.clearCache().catch(() => undefined);
-    void mainWindow.webContents.session.clearCodeCaches({}).catch(() => undefined);
-  } catch {
-    /* ignore */
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    try {
+      void mainWindow.webContents.session.clearCache().catch(() => undefined);
+      void mainWindow.webContents.session.clearCodeCaches({}).catch(() => undefined);
+    } catch {
+      /* ignore */
+    }
+  }
+  if (typeof globalThis.gc === "function") {
+    try {
+      globalThis.gc();
+    } catch {
+      /* ignore */
+    }
+  }
+  if (appOrigin) {
+    try {
+      const req = require("node:http").request(`${appOrigin}/api/settings/trim`, {
+        method: "POST",
+        timeout: 2000,
+      });
+      req.on("error", () => undefined);
+      req.end();
+    } catch {
+      /* ignore */
+    }
   }
 }
 
@@ -230,7 +261,10 @@ function startServer() {
     );
     return; // no server, but the TRAY above still offers Show/Quit
   }
-  serverProc = spawn(process.execPath, [SERVER_INDEX], {
+  const serverArgs = gamingMode
+    ? ["--max-old-space-size=64", "--optimize-for-size", "--expose-gc", SERVER_INDEX]
+    : [SERVER_INDEX];
+  serverProc = spawn(process.execPath, serverArgs, {
     env: {
       ...process.env,
       ELECTRON_RUN_AS_NODE: "1",
@@ -633,6 +667,20 @@ ipcMain.on("app:set-gaming-mode", (event, enabled) => {
   savePrefsMap(map);
   tray?.setContextMenu(buildMenu());
   applyDesktopPerformanceProfile(gamingMode);
+});
+
+ipcMain.handle("app:get-gaming-info", (event) => {
+  if (!isAppFrame(event)) return null;
+  return {
+    active: gamingMode,
+    ultraLowRamBoot: startedInGamingMode || process.env.OPERA_DISABLE_GPU === "1",
+  };
+});
+
+ipcMain.on("app:relaunch", (event) => {
+  if (!isAppFrame(event)) return;
+  app.relaunch();
+  quitApp();
 });
 
 ipcMain.on("tray:now-playing", (event, payload) => {

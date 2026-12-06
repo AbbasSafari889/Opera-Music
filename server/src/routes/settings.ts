@@ -1,7 +1,7 @@
 import { Router } from "express";
 import { handle } from "./helpers.js";
 import { getAppFolder } from "../services/libraryService.js";
-import { getSettings, updateSettings } from "../services/settingsService.js";
+import { getSettings, trimServerMemory, updateSettings } from "../services/settingsService.js";
 import {
   getBackupProgress,
   receiveAndRestore,
@@ -95,6 +95,15 @@ settingsRouter.patch(
     const patch = sanitizePatch(req.body);
     const settings = updateSettings(patch);
     res.json({ settings });
+  }),
+);
+
+// POST /api/settings/trim — release SQLite pages, run GC, and stop idle engine
+settingsRouter.post(
+  "/trim",
+  handle(async (_req, res) => {
+    await trimServerMemory();
+    res.json({ ok: true });
   }),
 );
 

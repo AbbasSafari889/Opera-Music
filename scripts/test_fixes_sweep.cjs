@@ -252,23 +252,29 @@ checkPattern("desktop/package.json", [/brand\/icon\.ico/, /uninstallDisplayName/
 // ===========================================================================
 // Gaming Mode — low RAM/CPU/GPU optimization + offscreen/hidden video pause
 // ===========================================================================
-checkPattern("server/src/routes/settings.ts", [/"gamingMode"/, /case "gamingMode":/]);
+checkPattern("server/src/routes/settings.ts", [/"gamingMode"/, /case "gamingMode":/, /"\/trim"/]);
 checkPattern("server/src/services/settingsService.ts", [
   /applyServerPerformanceProfile/,
   /PRAGMA shrink_memory/,
+  /PRAGMA cache_size = -512/,
   /PRIORITY_BELOW_NORMAL/,
 ]);
+checkPattern("server/src/services/unstreamService.ts", [/stopEngineIfIdle/, /setEngineIdleShutdown/]);
 checkPattern("desktop/main.cjs", [
   /app:set-gaming-mode/,
   /window:visibility/,
   /clearCache/,
+  /disableHardwareAcceleration/,
+  /renderer-process-limit/,
   /PRIORITY_BELOW_NORMAL/,
   /Gaming Mode/,
 ]);
+checkPattern("desktop/preload.cjs", [/webFrame\.clearCache/, /app:get-gaming-info/, /app:relaunch/]);
+checkPattern("web/src/App.tsx", [/gaming-hibernated/, /clearRendererCache/]);
 checkPattern("web/src/hooks/useVideoActivity.ts", [/IntersectionObserver/, /\.pause\(\)/]);
 checkPattern("web/src/components/CoverArt.tsx", [/useVideoActivity/, /usePageVisible/]);
 checkPattern("web/src/pages/Folders.tsx", [/useVideoActivity/, /usePageVisible/]);
-checkPattern("web/src/styles/global.css", [/\[data-gaming="1"\]/, /backdrop-filter: none !important/]);
+checkPattern("web/src/styles/global.css", [/\[data-gaming="1"\]/, /backdrop-filter: none !important/, /\.app\.gaming-hibernated/]);
 checkPattern("web/src/pages/Settings.tsx", [/gaming-mode-toggle/, /aria-checked=\{!!settings\.gamingMode\}/]);
 checkPattern("web/src/components/AppHeader.tsx", [/hd-gaming/, /GamepadIcon/]);
 

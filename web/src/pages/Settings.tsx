@@ -29,6 +29,7 @@ export function Settings() {
   const [sourceFolders, setSourceFolders] = useState<SourceFolder[]>([]);
   const [dataDir, setDataDir] = useState<string | null>(null);
   const [themeMode, setThemeMode] = useState<ThemeMode>(getMode());
+  const [gamingInfo, setGamingInfo] = useState<{ active: boolean; ultraLowRamBoot: boolean } | null>(null);
   // Launch-at-login: null until known; stays null in plain web mode (no bridge).
   const [startupOn, setStartupOn] = useState<boolean | null>(null);
   // Shortcut recorder state.
@@ -354,6 +355,10 @@ export function Settings() {
     window.desktopBridge?.getDataDir().then(setDataDir).catch(() => undefined);
   }, []);
 
+  useEffect(() => {
+    window.desktopBridge?.getGamingInfo?.().then(setGamingInfo).catch(() => undefined);
+  }, [settings.gamingMode]);
+
   const [scanPath, setScanPath] = useState(settings.scanDir ?? "");
   const [scanning, setScanning] = useState(false);
   const [scanMsg, setScanMsg] = useState<string | null>(null);
@@ -458,10 +463,24 @@ export function Settings() {
               </button>
             </div>
             <p className="hint">
-              Optimizes Opera Music for low-RAM (4 GB) and gaming PCs: stops &amp; unloads
-              animated MP4 covers when hidden, disables UI animations &amp; blur effects, trims
-              memory/cache, and lowers background CPU priority. Downloads stay fully active.
+              Optimizes Opera Music for low-RAM (4 GB) and gaming PCs: hibernates the UI &amp;
+              purges caches when hidden, disables animations &amp; blur effects, stops idle
+              background services, and lowers CPU priority. Downloads stay fully active.
             </p>
+            {settings.gamingMode === 1 && gamingInfo && !gamingInfo.ultraLowRamBoot && window.desktopBridge?.relaunchApp && (
+              <div className="form-actions" style={{ marginTop: 10 }}>
+                <button
+                  type="button"
+                  className="btn ghost"
+                  onClick={() => window.desktopBridge?.relaunchApp?.()}
+                >
+                  Restart in Ultra-Low RAM Mode
+                </button>
+                <span className="hint">
+                  Disables the Chromium GPU process to free an extra ~100+ MB RAM &amp; VRAM.
+                </span>
+              </div>
+            )}
           </section>
 
           {window.desktopBridge && (

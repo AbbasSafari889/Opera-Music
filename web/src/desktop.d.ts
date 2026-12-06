@@ -8,6 +8,9 @@ declare global {
       setPreference: (key: string, value: string | null) => void;
       setNowPlaying: (title: string, playing: boolean) => void;
       setGamingMode?: (enabled: boolean) => void;
+      clearRendererCache?: () => void;
+      getGamingInfo?: () => Promise<{ active: boolean; ultraLowRamBoot: boolean } | null>;
+      relaunchApp?: () => void;
       getDataDir: () => Promise<string>;
       /** Launch-at-login (Windows startup) state. */
       getStartup: () => Promise<boolean>;

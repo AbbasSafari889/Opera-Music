@@ -2,6 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../api";
 import type { SongsQuery } from "../api";
 import { onFavorites, onSongs } from "../live";
+import { useApp } from "../state/AppContext";
 import type { Song } from "../types";
 
 /**
@@ -17,6 +18,8 @@ import type { Song } from "../types";
  * triggers never overwrite the view with outdated data (no state glitches).
  */
 export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize = 400) {
+  const { gamingMode } = useApp();
+  const effectivePageSize = gamingMode ? Math.min(pageSize, 60) : pageSize;
   const [songs, setSongs] = useState<Song[]>([]);
   const [total, setTotal] = useState(0);
   const [loading, setLoading] = useState(false);
@@ -52,7 +55,7 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
           // but renders no rows — avoids shipping a full page nobody reads.
           // A refresh of an already-deep list passes its loaded row count so
           // the reload doesn't collapse thousands of rows back to page one.
-          limit: resetLimit ?? queryRef.current.limit ?? pageSize,
+          limit: resetLimit ?? queryRef.current.limit ?? effectivePageSize,
           count: true,
         });
         // Ignore if a newer reset happened while this request was in flight.
@@ -91,7 +94,7 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
         }
       }
     },
-    [pageSize],
+    [effectivePageSize],
   );
 
   // Reload when the filters (resetKey) change.
@@ -120,8 +123,8 @@ export function usePaginatedSongs(query: SongsQuery, resetKey: string, pageSize 
     seqRef.current += 1;
     const loadedRows = offsetRef.current;
     offsetRef.current = 0;
-    load(true, loadedRows > pageSize ? loadedRows : undefined);
-  }, [load, pageSize]);
+    load(true, loadedRows > effectivePageSize ? loadedRows : undefined);
+  }, [load, effectivePageSize]);
   refreshLoadedRef.current = refreshLoaded;
 
   useEffect(() => onSongs(refreshLoaded), [refreshLoaded]);

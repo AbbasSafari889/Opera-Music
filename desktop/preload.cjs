@@ -2,7 +2,7 @@
 // forwards tray commands via window.postMessage (lesson 9, lesson 12).
 "use strict";
 
-const { contextBridge, ipcRenderer, webUtils } = require("electron");
+const { contextBridge, ipcRenderer, webFrame, webUtils } = require("electron");
 let preferences;
 
 function readPreferences() {
@@ -39,6 +39,20 @@ contextBridge.exposeInMainWorld("desktopBridge", {
   setGamingMode: (enabled) => {
     ipcRenderer.send("app:set-gaming-mode", !!enabled);
   },
+  clearRendererCache: () => {
+    try {
+      webFrame.clearCache();
+    } catch {
+      /* ignore */
+    }
+    try {
+      if (typeof globalThis.gc === "function") globalThis.gc();
+    } catch {
+      /* ignore */
+    }
+  },
+  getGamingInfo: () => ipcRenderer.invoke("app:get-gaming-info"),
+  relaunchApp: () => ipcRenderer.send("app:relaunch"),
   getDataDir: () => ipcRenderer.invoke("app:get-data-dir"),
   getStartup: () => ipcRenderer.invoke("app:get-startup"),
   setStartup: (enabled) => ipcRenderer.invoke("app:set-startup", enabled),

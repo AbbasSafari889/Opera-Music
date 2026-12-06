@@ -81,6 +81,9 @@ let baseUrl = "";
 let startPromise: Promise<string> | null = null;
 let lastSpawnError = "";
 let needsHealthCheck = false;
+const activeJobs = new Set<string>();
+let lastActivityAt = 0;
+let idleTimer: ReturnType<typeof setInterval> | null = null;
 
 function freePort(): Promise<number> {
   return new Promise((resolve, reject) => {
@@ -427,6 +430,41 @@ export function stopEngine(): void {
   child = null;
   baseUrl = "";
   needsHealthCheck = false;
+  activeJobs.clear();
+}
+
+/**
+ * Stop the Python download sidecar when Gaming Mode is active and no downloads
+ * are running, freeing ~80–110 MB of RAM. The next download request re-spawns
+ * it lazily via ensureEngine().
+ */
+export async function stopEngineIfIdle(minIdleMs = 30_000): Promise<boolean> {
+  if (!child || UNSTREAM_URL) return false;
+  if (Date.now() - lastActivityAt < minIdleMs) return false;
+  for (const jobId of [...activeJobs]) {
+    try {
+      const job = await call<UnstreamJob>(`/api/jobs/${jobId}`, undefined, 5_000);
+      if (job.finished) activeJobs.delete(jobId);
+    } catch {
+      activeJobs.delete(jobId);
+    }
+  }
+  if (activeJobs.size > 0) return false;
+  stopEngine();
+  return true;
+}
+
+export function setEngineIdleShutdown(enabled: boolean): void {
+  if (idleTimer) {
+    clearInterval(idleTimer);
+    idleTimer = null;
+  }
+  if (enabled) {
+    idleTimer = setInterval(() => {
+      void stopEngineIfIdle(60_000);
+    }, 60_000);
+    idleTimer.unref();
+  }
 }
 
 export interface EngineStatus {
@@ -453,6 +491,7 @@ export async function engineStatus(): Promise<EngineStatus> {
 // ---- HTTP client ----
 
 async function call<T>(route: string, init?: RequestInit, timeoutMs = 60_000): Promise<T> {
+  lastActivityAt = Date.now();
   let url: string;
   try {
     url = await ensureEngine();
@@ -521,19 +560,29 @@ export function startJob(
     quality: "192",
     lyrics: false,
     ...(sources && Object.keys(sources).length > 0 ? { sources } : {}),
-  }).then((r) => ({ jobId: r.job_id }));
+  }).then((r) => {
+    activeJobs.add(r.job_id);
+    return { jobId: r.job_id };
+  });
 }
 
 export function getJob(jobId: string): Promise<UnstreamJob> {
-  return call<UnstreamJob>(`/api/jobs/${jobId}`, undefined, 15_000);
+  return call<UnstreamJob>(`/api/jobs/${jobId}`, undefined, 15_000).then((job) => {
+    if (job.finished) activeJobs.delete(jobId);
+    return job;
+  });
 }
 
 export function cancelJob(jobId: string): Promise<UnstreamJob> {
-  return post<UnstreamJob>(`/api/jobs/${jobId}/cancel`, {}, 15_000);
+  return post<UnstreamJob>(`/api/jobs/${jobId}/cancel`, {}, 15_000).then((job) => {
+    if (job.finished) activeJobs.delete(jobId);
+    return job;
+  });
 }
 
 /** Re-queue one failed/cancelled track inside the same job (pause → resume). */
 export function retryTrack(jobId: string, trackId: string): Promise<UnstreamJob> {
+  activeJobs.add(jobId);
   return post<UnstreamJob>(`/api/jobs/${jobId}/tracks/${trackId}/retry`, {}, 15_000);
 }
 

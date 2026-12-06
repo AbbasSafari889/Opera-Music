@@ -44,7 +44,7 @@ function CollageVideo({
 }) {
   const videoRef = useRef<HTMLVideoElement>(null);
   useVideoActivity(videoRef, !reduced, pageVisible);
-  if (gamingMode && !pageVisible) return null;
+  if (gamingMode) return null;
   return (
     <video
       ref={videoRef}
