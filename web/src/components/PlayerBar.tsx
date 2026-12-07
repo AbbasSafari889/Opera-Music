@@ -38,6 +38,9 @@ export function PlayerBar() {
     toggleShuffle,
     queue,
     setQueue,
+    gamingMode,
+    npOpen,
+    setNpOpen,
   } = useApp();
   const [queueOpen, setQueueOpen] = useState(false);
 
@@ -69,21 +72,36 @@ export function PlayerBar() {
         {/* Left: track info + like + queue */}
         <div className="pb-left">
           {hasTrack ? (
-            <CoverArt
-              src={coverUrl(currentSong!.id)}
-              video={!!currentSong!.coverVideo}
-              size={56}
-              alt={`Cover art for ${currentSong!.displayTitle}`}
-            />
+            <button
+              type="button"
+              className="pb-track-btn"
+              title={npOpen ? "Hide now playing view" : "Show now playing view"}
+              aria-label={npOpen ? "Hide now playing view" : "Show now playing view"}
+              onClick={() => setNpOpen(!npOpen)}
+            >
+              <CoverArt
+                src={coverUrl(currentSong!.id)}
+                video={!!currentSong!.coverVideo}
+                size={56}
+                alt={`Cover art for ${currentSong!.displayTitle}`}
+              />
+              <div
+                key={gamingMode ? "static" : currentSong!.id}
+                className={gamingMode ? "pb-info" : "pb-info pb-info-swap"}
+              >
+                <span className="pb-title">{currentSong!.displayTitle}</span>
+                <span className="pb-artist">{currentSong!.artist || "Unknown artist"}</span>
+              </div>
+            </button>
           ) : (
-            <span className="placeholder-cover" />
+            <div className="pb-track-static">
+              <span className="placeholder-cover" />
+              <div className="pb-info">
+                <span className="pb-title">Nothing playing</span>
+                <span className="pb-artist">Pick a song to start listening</span>
+              </div>
+            </div>
           )}
-          <div className="pb-info">
-          <span className="pb-title">{hasTrack ? currentSong!.displayTitle : "Nothing playing"}</span>
-          <span className="pb-artist">
-            {hasTrack ? (currentSong!.artist || "Unknown artist") : "Pick a song to start listening"}
-          </span>
-          </div>
           <button
             type="button"
             className={`pb-ctl pb-like ${liked ? "active" : ""}`}
@@ -108,19 +126,19 @@ export function PlayerBar() {
 
         {/* Center: transport + shuffle/repeat */}
         <div className="pb-controls">
-          <button type="button" className={`pb-ctl ${shuffle ? "active" : ""}`} title="Shuffle" aria-label="Shuffle" onClick={toggleShuffle}>
+          <button type="button" className={`pb-ctl ${shuffle ? "active active-dot" : ""}`} title="Shuffle" aria-label="Shuffle" onClick={toggleShuffle}>
             <ShuffleIcon size={20} />
           </button>
           <button type="button" className="pb-ctl" title="Previous" aria-label="Previous" onClick={prev}>
             <PrevIcon size={22} />
           </button>
-          <button type="button" className="pb-play" title="Play/Pause" aria-label="Play/Pause" onClick={togglePlay}>
+          <button type="button" className={`pb-play ${playing ? "is-playing" : ""}`} title="Play/Pause" aria-label="Play/Pause" onClick={togglePlay}>
             {playing ? <PauseIcon size={18} /> : <PlayIcon size={18} />}
           </button>
           <button type="button" className="pb-ctl" title="Next" aria-label="Next" onClick={next}>
             <NextIcon size={22} />
           </button>
-          <button type="button" className={`pb-ctl ${repeat !== "off" ? "active" : ""}`} title="Repeat" aria-label="Repeat" onClick={cycleRepeat}>
+          <button type="button" className={`pb-ctl ${repeat !== "off" ? "active active-dot" : ""}`} title="Repeat" aria-label="Repeat" onClick={cycleRepeat}>
             <RepeatIcon size={20} one={repeat === "one"} />
           </button>
         </div>

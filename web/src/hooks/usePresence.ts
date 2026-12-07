@@ -29,6 +29,11 @@ export function usePresence(show: boolean, duration = 200): {
       setClosing(false);
       return;
     }
+    if (document.documentElement.dataset.gaming === "1") {
+      setMounted(false);
+      setClosing(false);
+      return;
+    }
     setClosing(true);
     timer.current = window.setTimeout(() => {
       timer.current = null;

@@ -295,4 +295,22 @@ checkPattern("web/src/pages/Settings.tsx", [
 ]);
 checkPattern("web/src/components/AppHeader.tsx", [/hd-gaming/, /GamepadIcon/]);
 
-console.log("All 66 + 1.8.9 + 1.9.0 + Gaming Mode sweep checks verified successfully!");
+// ===========================================================================
+// UI/UX & Animation Polish — strictly disabled in Gaming Mode
+// ===========================================================================
+checkPattern("web/src/styles/global.css", [
+  /\[data-gaming="1"\] \.hd-bubble-glass/,
+  /\[data-gaming="1"\] \.hd-bubble-wave/,
+  /\[data-gaming="1"\] \.np-cover-wrap::before/,
+  /\[data-gaming="1"\] \.progress-tooltip/,
+  /\.toggle\.on \.knob \{ transform: translateX\(20px\); \}/,
+]);
+checkPattern("web/src/components/ProgressBar.tsx", [/gamingMode/, /progress-tooltip/]);
+checkPattern("web/src/components/PlayerBar.tsx", [/pb-track-btn/, /pb-info-swap/, /is-playing/]);
+checkPattern("web/src/components/NowPlayingPanel.tsx", [/np-cover-wrap/, /np-cover-anim/]);
+checkPattern("web/src/hooks/usePresence.ts", [/dataset\.gaming === "1"/]);
+checkPattern("web/src/components/Modal.tsx", [/dataset\.gaming === "1"/]);
+checkPattern("web/src/components/ContextMenu.tsx", [/dataset\.gaming === "1"/]);
+checkPattern("web/src/theme.ts", [/dataset\.gaming !== "1"/]);
+
+console.log("All 66 + 1.8.9 + 1.9.0 + Gaming Mode + UI/UX sweep checks verified successfully!");

@@ -59,6 +59,10 @@ export function ContextMenu({ x, y, items, onClose, anchorRef }: ContextMenuProp
    * animated — an obvious asymmetry.
    */
   const requestClose = useCallback(() => {
+    if (document.documentElement.dataset.gaming === "1") {
+      onClose();
+      return;
+    }
     if (exitTimer.current !== null) return;
     setExiting(true);
     exitTimer.current = window.setTimeout(() => {

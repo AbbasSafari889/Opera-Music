@@ -29,6 +29,10 @@ export function Modal({ title, onClose, children, width = 420 }: ModalProps) {
    * through here so none of them can cut the animation short.
    */
   const requestClose = useCallback(() => {
+    if (document.documentElement.dataset.gaming === "1") {
+      onClose();
+      return;
+    }
     if (timer.current !== null) return;
     setExiting(true);
     timer.current = window.setTimeout(() => {

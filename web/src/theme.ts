@@ -45,15 +45,17 @@ export function setMode(mode: ThemeMode): void {
   } catch {
     /* ignore */
   }
-  // Brief .theme-animating so surfaces crossfade instead of snapping.
-  document.documentElement.classList.add("theme-animating");
-  // Matches --dur-fast (150ms) + a small buffer; kept as short as possible
-  // because the blanket transition sits on top of every other one meanwhile.
-  if (animatingTimer !== null) window.clearTimeout(animatingTimer);
-  animatingTimer = window.setTimeout(() => {
-    animatingTimer = null;
-    document.documentElement.classList.remove("theme-animating");
-  }, 170);
+  if (document.documentElement.dataset.gaming !== "1") {
+    // Brief .theme-animating so surfaces crossfade instead of snapping.
+    document.documentElement.classList.add("theme-animating");
+    // Matches --dur-fast (150ms) + a small buffer; kept as short as possible
+    // because the blanket transition sits on top of every other one meanwhile.
+    if (animatingTimer !== null) window.clearTimeout(animatingTimer);
+    animatingTimer = window.setTimeout(() => {
+      animatingTimer = null;
+      document.documentElement.classList.remove("theme-animating");
+    }, 170);
+  }
   paint(resolve(mode));
 }
 

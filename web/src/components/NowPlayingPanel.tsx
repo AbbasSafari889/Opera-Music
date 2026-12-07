@@ -24,7 +24,7 @@ import { toast } from "../toast";
  * can be dismissed; dismissed state survives track auto-advances.
  */
 export function NowPlayingPanel({ closing = false }: { closing?: boolean }) {
-  const { currentSong, playing, setNpOpen, setQueue, setPage, openFolder } = useApp();
+  const { currentSong, playing, gamingMode, setNpOpen, setQueue, setPage, openFolder } = useApp();
   const [folders, setFolders] = useState<AppFolder[]>([]);
   const [moving, setMoving] = useState(false);
   /** Set when a move just finished; lets the effect below re-focus the trigger. */
@@ -177,13 +177,18 @@ export function NowPlayingPanel({ closing = false }: { closing?: boolean }) {
       </div>
 
       <div className="np-scroll">
-        <div className="np-cover">
-          <CoverArt
-            src={coverUrl(song.id)}
-            video={!!song.coverVideo}
-            size={340}
-            alt={`Cover art for ${song.displayTitle}`}
-          />
+        <div className="np-cover-wrap">
+          <div
+            key={gamingMode ? "static" : song.id}
+            className={gamingMode ? "np-cover" : "np-cover np-cover-anim"}
+          >
+            <CoverArt
+              src={coverUrl(song.id)}
+              video={!!song.coverVideo}
+              size={340}
+              alt={`Cover art for ${song.displayTitle}`}
+            />
+          </div>
         </div>
 
         <div className="np-title-row">
